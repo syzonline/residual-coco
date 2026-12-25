@@ -1,0 +1,4 @@
+# Pilot: fixes the protocol. Its 4,096 rows are the first rows of the same seed-2026 order as gsm_main.
+inherit: gsm_main.yaml
+train_subset: 4096
+seeds: [17]

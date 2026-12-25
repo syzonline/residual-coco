@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+.DS_Store
+# Large or regenerable assets live under workspace/. Only the empty folders are tracked.
+workspace/*/*
+!workspace/*/.gitkeep

@@ -1,0 +1,5 @@
+# Fallback when the augmented data is unavailable: original GSM8K, 500 train questions held out.
+# A separate lower-data protocol. Never mix its numbers with gsm_main.
+inherit: gsm_main.yaml
+dataset: gsm_original
+train_subset: null

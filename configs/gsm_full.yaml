@@ -1,0 +1,3 @@
+# Full augmented GSM8K. A different data budget, so report it in its own table.
+inherit: gsm_main.yaml
+train_subset: null

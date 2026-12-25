@@ -1,0 +1,175 @@
+"""Three focused checks on a tiny random Qwen2 in FP32 without dropout. Runs on CPU in seconds."""
+
+import pytest
+import torch
+from torch.autograd.functional import jacobian
+from transformers import Qwen2Config, Qwen2ForCausalLM
+
+from backbone import Backbone
+from data import collate
+from rollout import RULES, LatentReasoner, Rule, State, carry_vector, next_state
+
+BOT, EOT, LATENT, EOS, PAD = 60, 61, 62, 1, 0
+ITEMS = [  # already tokenized: question, steps, delimiter + answer + EOS, answer-text flags
+    {"question": [5, 6, 7], "steps": [[10, 11], [12]], "answer": [20, 21, EOS], "scored": [0, 1, 0]},
+    {"question": [8, 9, 5, 6, 30, 31], "steps": [[13], [14, 15], [16]], "answer": [20, 22, 23, EOS], "scored": [0, 1, 1, 0]},
+]
+ARMS = {name: RULES[name] for name in ("coconut", "residual", "pause", "agclr", "magnitude", "direction", "residual_stopgrad")}
+ARMS["refine"] = Rule(read="refine", alpha=0.5)
+
+
+@pytest.fixture
+def model():
+    torch.manual_seed(0)
+    config = Qwen2Config(
+        vocab_size=64, hidden_size=32, intermediate_size=64, num_hidden_layers=2, num_attention_heads=4,
+        num_key_value_heads=2, max_position_embeddings=128, tie_word_embeddings=True, initializer_range=0.2,
+    )
+    hf = Qwen2ForCausalLM(config).float()
+    with torch.no_grad():
+        hf.model.norm.weight.copy_(0.5 + 2 * torch.rand(32))  # a nonuniform gain, as in trained models
+    return LatentReasoner(Backbone(hf, [BOT, EOT, LATENT]), gated=True).eval()
+
+
+def batch_of(items, remove=1):
+    return collate(items, remove, (BOT, EOT, LATENT), PAD)
+
+
+def suffix_logits(model, st, batch):
+    _, h = model._append(st, model.backbone.embed(batch["suffix_ids"]), batch["suffix_mask"])
+    return model.backbone.lm_head(h)
+
+
+def test_coconut_is_plain_feedback_and_first_change_is_at_slot_two(model):
+    batch = batch_of(ITEMS[1:])
+    ids, mask = batch["prompt_ids"], batch["prompt_mask"]
+    core = model.backbone.core
+
+    # Official wrapper: feed the exposed, already normalized last hidden state back as an embedding.
+    out = core(inputs_embeds=core.embed_tokens(ids), use_cache=True)
+    fed = []
+    for _ in range(4):
+        fed.append(out.last_hidden_state[:, -1])
+        out = core(inputs_embeds=fed[-1][:, None], past_key_values=out.past_key_values, use_cache=True)
+    coconut = model.rollout(ids, mask, 4, RULES["coconut"], record=True)
+    for (_, x, _), expected in zip(coconut.trace, fed):
+        torch.testing.assert_close(x, expected)
+
+    for K in (0, 1):
+        c, r = (suffix_logits(model, model.rollout(ids, mask, K, RULES[a]), batch) for a in ("coconut", "residual"))
+        assert torch.equal(c, r)
+
+    (s1, x1, z1), (_, x2, _) = model.rollout(ids, mask, 2, RULES["residual"], record=True).trace
+    s2 = s1 + z1 - x1
+    by_hand = core.norm.weight * s2 / torch.sqrt(s2.pow(2).mean(-1, keepdim=True) + core.norm.variance_epsilon)
+    torch.testing.assert_close(x2, by_hand)
+    assert not torch.allclose(x2, fed[1], atol=1e-3)
+
+
+def full_prefix(model, item, K, rule):
+    """Reference without cache or padding: recompute the whole prefix for every slot of one example."""
+    batch = batch_of([item])
+    run, embed = model.backbone.run, model.backbone.embed
+
+    def z_and_h(e):
+        T = e.shape[1]
+        return run(e, None, torch.ones(1, T, dtype=torch.long), torch.arange(T)[None])[:2]
+
+    e = embed(batch["prompt_ids"])
+    st = State(s=z_and_h(e)[0][:, -1], cache=None, mask=None, pos=None)
+    for t in range(1, K + 1):
+        x = model.read(st, rule)
+        e = torch.cat([e, x[:, None]], dim=1)
+        z = z_and_h(e)[0][:, -1]
+        st.s, st.x, st.t = next_state(rule.carry, st.s, x, z, t), x, t + 1
+    h = z_and_h(torch.cat([e, embed(batch["suffix_ids"])], dim=1))[1]
+    logits = model.backbone.lm_head(h[:, -batch["suffix_ids"].shape[1] :])
+    target = batch["suffix_ids"][0, 1:]  # every token after <eot> is supervised
+    return logits[0], torch.nn.functional.cross_entropy(logits[0, :-1], target, reduction="sum")
+
+
+def test_cached_padded_batch_matches_full_prefix(model):
+    batch = batch_of(ITEMS)
+    assert batch["prompt_ids"][:, -1].tolist() == [BOT, BOT]
+    assert batch["suffix_ids"].tolist() == [[EOT, 12, 20, 21, EOS, PAD, PAD, PAD], [EOT, 14, 15, 16, 20, 22, 23, EOS]]
+    assert batch["loss_mask"].tolist() == [[0, 1, 1, 1, 1, 0, 0, 0], [0, 1, 1, 1, 1, 1, 1, 1]]
+    assert batch["score_mask"].tolist() == [[0, 0, 0, 1, 0, 0, 0, 0], [0, 0, 0, 0, 0, 1, 1, 0]]
+
+    early = model.backbone.core.layers[0].self_attn.q_proj.weight
+    grads = {}
+    for name, rule in ARMS.items():
+        cached = suffix_logits(model, model.rollout(batch["prompt_ids"], batch["prompt_mask"], 3, rule), batch)
+        references = [full_prefix(model, item, 3, rule) for item in ITEMS]
+        for row, (logits, _) in enumerate(references):
+            torch.testing.assert_close(cached[row, : len(logits)], logits, atol=1e-4, rtol=1e-4, msg=name)
+        loss, reference_loss = model(batch, 3, rule), sum(loss for _, loss in references)
+        torch.testing.assert_close(loss, reference_loss, atol=1e-4, rtol=1e-4)
+        grads[name], expected = (torch.autograd.grad(value, early)[0] for value in (loss, reference_loss))
+        assert (grads[name] - expected).norm() < 1e-3 * expected.norm(), name
+
+    # The answer-text NLL reads the same positions as the loss: logits one column before each target.
+    st = model.rollout(batch["prompt_ids"], batch["prompt_mask"], 3, RULES["coconut"])
+    logits = suffix_logits(model, st.fork(), batch).log_softmax(-1)
+    nll, rows = model.suffix_nll(st, batch["suffix_ids"], batch["suffix_mask"], batch["score_mask"])
+    assert rows.tolist() == [0, 1, 1]
+    torch.testing.assert_close(nll, -torch.stack([logits[0, 2, 21], logits[1, 4, 22], logits[1, 5, 23]]))
+
+    # The reads of the two published baselines against their equations, written out by hand.
+    trace = model.rollout(batch["prompt_ids"], batch["prompt_mask"], 3, ARMS["agclr"], record=True).trace
+    g, memory = model.gate, torch.zeros(2, 32)
+    for s, x, _ in trace:
+        h = model.backbone.norm(s)
+        f, r, w = (torch.sigmoid(g.norm_h(h) @ layer.weight.T) for layer in (g.forget, g.read, g.write))
+        torch.testing.assert_close(x, (1 - f) * h + r * memory)
+        memory = g.norm_c(memory + w * x)
+    trace = model.rollout(batch["prompt_ids"], batch["prompt_mask"], 3, ARMS["refine"], record=True).trace
+    torch.testing.assert_close(trace[0][1], model.backbone.norm(trace[0][0]))
+    for (_, x, z), (_, x_next, _) in zip(trace, trace[1:]):
+        torch.testing.assert_close(x_next, 0.5 * x + 0.5 * model.backbone.norm(z))
+
+    # Stopping the skip changes gradients only.
+    full, stopped = (model(batch, 3, RULES[n]) for n in ("residual", "residual_stopgrad"))
+    assert torch.equal(full, stopped)
+    assert (grads["residual"] - grads["residual_stopgrad"]).norm() > 1e-3 * grads["residual"].norm()
+
+
+def test_update_equations():
+    torch.manual_seed(1)
+    d = 8
+    gain, W, s, v = 0.5 + 2 * torch.rand(d), torch.randn(d, d), 3 * torch.randn(d), torch.randn(d)
+    I = torch.eye(d)
+
+    def norm(s, gain=gain, eps=1e-6):
+        return gain * s / torch.sqrt(s.pow(2).mean() + eps)
+
+    def delta(x):
+        return torch.tanh(W @ x) + 0.1 * x**2
+
+    def update(name):
+        def step(s):
+            x = norm(s)
+            return next_state(name, s[None], x[None], (x + delta(x))[None], 1)[0]
+        return step
+
+    P, D = jacobian(norm, s), jacobian(delta, norm(s))
+    plain, skip, stopped = (jacobian(update(n), s) for n in ("x", "s", "s_stopgrad"))
+    close = dict(atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(plain, (I + D) @ P, **close)
+    torch.testing.assert_close(skip, I + D @ P, **close)
+    torch.testing.assert_close(skip - plain, I - P, **close)
+    torch.testing.assert_close(skip.T @ v - stopped.T @ v, v, **close)
+
+    # Unit gain, zero epsilon: the residual update is Coconut with step size 1 / r.
+    one, r = torch.ones(d), s.pow(2).mean().sqrt()
+    x = norm(s, one, 0.0)
+    torch.testing.assert_close(norm(s + delta(x), one, 0.0), norm(x + delta(x) / r, one, 0.0), **close)
+
+    # Native gain: M has the length of s along x, D has the length of x along s.
+    x = norm(s)
+    b = {n: carry_vector(n, s[None], x[None], 1)[0] for n in ("x", "s", "x_long", "s_short")}
+    for name, length, direction in (("x_long", s, x), ("s_short", x, s)):
+        torch.testing.assert_close(b[name].norm(), length.norm(), **close)
+        torch.testing.assert_close(b[name] / b[name].norm(), direction / direction.norm(), **close)
+    # M is Coconut with step size 1 / a, for any gain.
+    a = s.norm() / x.norm()
+    torch.testing.assert_close(norm(b["x_long"] + delta(x), eps=0.0), norm(x + delta(x) / a, eps=0.0), **close)

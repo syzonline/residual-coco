@@ -1,0 +1,23 @@
+# Shared recipe. An adaptation of Hao et al. (2412.06769) section 5.1 to Qwen2.5, not a replication.
+model: Qwen2.5-0.5B
+tuning: full                 # full | lora (rank and alpha below, zero dropout)
+lora: {r: 32, alpha: 64}
+precision: bf16              # bf16 autocast over FP32 weights | fp32
+
+batch_size: 64               # examples per optimizer update
+micro_batch: 64              # lower this on small GPUs; gradients are unchanged up to rounding
+lr: {full: 2.0e-5, lora: 1.0e-4}
+weight_decay: 0.01
+warmup_frac: 0.05            # per stage, then cosine decay to zero
+grad_clip: 1.0
+
+seeds: [17, 29, 43]
+warmup_epochs: 2             # shared explicit-CoT phase, zero latent slots
+
+eval_batch: 128
+max_new_tokens: {answer: 32, cot: 256}
+horizons: [0, 1, 2, 4, 6, 8, 12]
+refine_alphas: [0.0, 0.25, 0.5, 0.75]
+probe_size: 256              # fixed validation subset for traces and one-transition interventions
+gradient_size: 128           # fixed validation subset for gradient norms
+schedule_size: 1024          # training examples for the fixed magnitude schedule

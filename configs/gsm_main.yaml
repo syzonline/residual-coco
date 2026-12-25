@@ -1,0 +1,9 @@
+# Main comparison: 32,768 augmented GSM8K rows, six latent slots.
+inherit: base.yaml
+dataset: gsm_aug
+train_subset: 32768
+stages:                      # remove = leading rationale steps dropped, latents = slots consumed
+  - {remove: 1, latents: 2, epochs: 1}
+  - {remove: 2, latents: 4, epochs: 1}
+  - {remove: 3, latents: 6, epochs: 1}
+  - {remove: all, latents: 6, epochs: 2}
