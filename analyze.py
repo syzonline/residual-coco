@@ -125,11 +125,10 @@ def main_rows(runs):
             "seed SD": float(em.std(ddof=1)) if len(seeds) > 1 else None,
             "per seed": " / ".join(f"{e:.1f}" for e in em),
         }
-        versus = contrast(runs, [(1, arm, "core"), (-1, "coconut", "core")]) if arm not in ("coconut", "warmup") else None
-        if versus:
-            row["vs C (pp)"] = versus["difference_pp"]
-            row["95% CI"] = f"[{versus['ci_low']:.1f}, {versus['ci_high']:.1f}]"
-            row["wins/losses"] = f"{versus['wins']}/{versus['losses']}"
+        versus = contrast(runs, [(1, arm, "core"), (-1, "coconut", "core")]) if arm != "coconut" else None
+        row["vs C (pp)"] = versus and versus["difference_pp"]
+        row["95% CI"] = versus and f"[{versus['ci_low']:.1f}, {versus['ci_high']:.1f}]"
+        row["wins/losses"] = versus and f"{versus['wins']}/{versus['losses']}"
         row |= {f"{k} %": 100 * sum(r["status"] == k for r in flat) / len(flat) for k in ("malformed", "truncated")}
         row["new tokens"] = sum(r["new_tokens"] for r in flat) / len(flat)
         for i, size in enumerate((1, 32)):
@@ -259,10 +258,11 @@ def figure(cfg, runs, traces, path):
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
 
     plt.rcParams.update({"font.size": 9, "text.color": INK, "axes.labelcolor": MUTED, "xtick.color": MUTED,
                          "ytick.color": MUTED, "axes.edgecolor": GRID, "axes.titlesize": 10, "axes.titlelocation": "left"})
-    fig, axes = plt.subplots(1, 4, figsize=(13, 3.3), constrained_layout=True)
+    fig, axes = plt.subplots(1, 4, figsize=(13, 3.6), constrained_layout=True)
     panels = [("rms_s", "Raw state scale, RMS(s)", "slot t"), ("q", "Relative orthogonal update, q", "slot t"),
               ("nll", "Answer NLL (nats)", "latent budget K"), ("em", "Exact match (%)", "latent budget K")]
     K = trained_budget(cfg, "residual")
@@ -284,13 +284,16 @@ def figure(cfg, runs, traces, path):
                     ax.plot(x, [r[metric] for r in rows], **style)
         ax.axvline(K, color=MUTED, linewidth=1, linestyle=(0, (2, 3)))
         ax.annotate("trained K", (K, 1), xycoords=("data", "axes fraction"), xytext=(3, -9), textcoords="offset points", fontsize=7, color=MUTED)
-        ax.set(title=title, xlabel=xlabel)
+        ax.set(title=title, xlabel=xlabel, xticks=range(0, max(cfg["horizons"]) + 1, 2))
+        if metric in ("rms_s", "q"):
+            ax.set_yscale("log")
+            ax.yaxis.set_major_locator(LogLocator(subs=(1, 2, 5)))
+            ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
+            ax.yaxis.set_minor_formatter(NullFormatter())
         ax.grid(axis="y", color=GRID, linewidth=0.8)
         ax.set_axisbelow(True)
         ax.spines[["top", "right", "left"]].set_visible(False)
-    axes[0].set_yscale("log")
-    axes[1].set_yscale("log")
-    axes[0].legend(frameon=False, fontsize=8)
+    fig.legend(*axes[0].get_legend_handles_labels(), loc="outside upper left", ncols=2, frameon=False, fontsize=9)
     fig.savefig(path, dpi=200)
 
 

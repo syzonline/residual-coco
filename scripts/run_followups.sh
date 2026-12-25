@@ -18,7 +18,7 @@ case ${1:-} in
   schedule) CONFIG=configs/gsm_main.yaml; ARMS="fixed_magnitude" ;;
   first_norm) CONFIG=configs/gsm_main.yaml; ARMS="residual_first_short" ;;
   direct) CONFIG=configs/gsm_main.yaml; ARMS="direct" ;;
-  *) sed -n '2,11p' "$0"; exit 1 ;;
+  *) sed -n '2,9p' "$0"; exit 1 ;;
 esac
 SEEDS=${SEEDS:-$(seeds_of $CONFIG)}
 train_arms $CONFIG warmup          # returns at once when the warm-up already exists
