@@ -5,7 +5,7 @@ lora: {r: 32, alpha: 64}
 precision: bf16              # bf16 autocast over FP32 weights | fp32
 
 batch_size: 64               # examples per optimizer update
-micro_batch: 64              # lower this on small GPUs; gradients are unchanged up to rounding
+micro_batch: 32              # sized for 48 GB; gradients are unchanged up to rounding
 lr: {full: 2.0e-5, lora: 1.0e-4}
 weight_decay: 0.01
 warmup_frac: 0.05            # per stage, then cosine decay to zero
