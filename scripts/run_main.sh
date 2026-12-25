@@ -24,3 +24,9 @@ probe_arms $CONFIG "trace" magnitude direction
 probe_arms $CONFIG "schedule" magnitude
 evaluate_arms $CONFIG test "cross" magnitude                   # fixed schedule on the same M checkpoint
 python analyze.py --config $CONFIG --split test
+
+if [ -n "${PRUNE:-}" ]; then   # keeps the warm-ups, C and R
+  prune_arms $CONFIG test "core horizon cost" "" pause agclr residual_stopgrad
+  prune_arms $CONFIG test "core horizon cost" "trace" direction
+  prune_arms $CONFIG test "core horizon cost cross" "trace schedule" magnitude
+fi

@@ -88,3 +88,16 @@ def write_rows(path, rows, **tags):
 def read_rows(path):
     with open(path) as f:
         return [json.loads(line) for line in f]
+
+
+def covers(path, ids):
+    """True if a rows file holds exactly these question ids. A missing or half-written file does not."""
+    try:
+        return {r["id"] for r in read_rows(path)} == set(ids)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return False
+
+
+def is_pruned(folder):
+    """True if scripts/prune.py deleted this run's weights after checking its outputs."""
+    return (folder / "pruned.json").exists()

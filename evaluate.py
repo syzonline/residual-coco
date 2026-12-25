@@ -13,13 +13,14 @@ Suites
 
 import argparse
 import json
+import sys
 import time
 from dataclasses import replace
 
 import torch
 
 from checkpoints import DEVICE, autocast, load_trained, rule_for
-from config import load_config, read_rows, run_dir, trained_budget, write_rows
+from config import covers, is_pruned, load_config, read_rows, run_dir, trained_budget, write_rows
 from data import collate, encode, load_records, score
 from rollout import RULES
 
@@ -139,6 +140,19 @@ def suite_conditions(cfg, arm, seed, split, suite):
     return []
 
 
+def missing_suites(cfg, arm, seed, split, suites):
+    """Files of these suites that are absent or do not cover the whole split."""
+    folder, missing = run_dir(cfg, arm, seed) / "eval" / split, []
+    ids = [r["id"] for r in load_records(cfg["dataset"], split)]
+    for suite in suites:
+        if suite == "cost":
+            missing += [] if (folder / "cost.json").exists() else ["cost.json"]
+            continue
+        names = [name for name, *_ in suite_conditions(cfg, arm, seed, split, suite)]
+        missing += [f"{name}.jsonl" for name in names if not covers(folder / f"{name}.jsonl", ids)]
+    return missing
+
+
 @torch.no_grad()
 def measure_cost(model, tok, items, cfg, rule, K, cot, batch_size, n_batches=16, warm=3):
     """End-to-end time from prompt ids on the device to decoded ids: prefill, slots and greedy decoding."""
@@ -182,6 +196,9 @@ def main():
     parser.add_argument("--suite", nargs="+", required=True, choices=suites)
     args = parser.parse_args()
     cfg, arm, seed = load_config(args.config), args.arm, args.seed
+    if is_pruned(run_dir(cfg, arm, seed)):
+        missing = missing_suites(cfg, arm, seed, args.split, args.suite)
+        sys.exit(f"weights were deleted, cannot create {missing}" if missing else 0)
     model, tok = load_trained(cfg, arm, seed)
     records = load_records(cfg["dataset"], args.split)
     items = encode(records, tok)

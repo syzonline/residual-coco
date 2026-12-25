@@ -15,7 +15,7 @@ import time
 import torch
 
 from checkpoints import DEVICE, autocast, build_model, describe, load_weights, rule_for, save_weights
-from config import arm_stages, load_config, run_dir, write_rows
+from config import arm_stages, is_pruned, load_config, run_dir, write_rows
 from data import collate, encode, epoch_order, load_records, supervised_tokens
 from evaluate import run_condition, summarize
 from rollout import RULES
@@ -74,7 +74,7 @@ def main():
     args = parser.parse_args()
     cfg, arm, seed = load_config(args.config), args.arm, args.seed
     out = run_dir(cfg, arm, seed)
-    if (out / "best.pt").exists():
+    if (out / "best.pt").exists() or is_pruned(out):
         print(f"{out} is complete")
         return
     out.mkdir(parents=True, exist_ok=True)

@@ -12,11 +12,12 @@ Probes
 import argparse
 import json
 import random
+import sys
 
 import torch
 
 from checkpoints import DEVICE, autocast, load_trained, rule_for
-from config import load_config, run_dir, trained_budget, write_rows
+from config import covers, is_pruned, load_config, run_dir, trained_budget, write_rows
 from data import SUBSET_SEED, collate, encode, load_records
 from evaluate import answer_nll, decode_rows
 from rollout import RULES, carry_vector, length_ratio, next_state
@@ -156,6 +157,27 @@ def length_schedule(model, batches, cfg, rule, K):
     return torch.cat(ratios).median(0).values.tolist()
 
 
+def probe_records(cfg):
+    """The fixed validation subsets: a prefix of one shuffled order, for states and for gradients."""
+    records = load_records(cfg["dataset"], "val")
+    random.Random(SUBSET_SEED).shuffle(records)
+    return records[: cfg["probe_size"]], records[: cfg["gradient_size"]]
+
+
+def missing_probes(cfg, arm, seed, probes):
+    """Files of these probes that are absent or incomplete."""
+    folder, missing = run_dir(cfg, arm, seed) / "diagnostics", []
+    states, gradients = ([r["id"] for r in part] for part in probe_records(cfg))
+    for name, ids in (("trace", states), ("transition", states), ("gradient", gradients)):
+        if name in probes and not covers(folder / f"{name}.jsonl", ids):
+            missing.append(f"{name}.jsonl")
+    if "gradient" in probes and not (folder / "vjp.jsonl").exists():
+        missing.append("vjp.jsonl")
+    if "schedule" in probes and not (folder.parent / "schedule.json").exists():
+        missing.append("schedule.json")
+    return missing
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", required=True)
@@ -165,6 +187,9 @@ def main():
     parser.add_argument("--probe", nargs="+", required=True, choices=probes)
     args = parser.parse_args()
     cfg, arm, seed = load_config(args.config), args.arm, args.seed
+    if is_pruned(run_dir(cfg, arm, seed)):
+        missing = missing_probes(cfg, arm, seed, args.probe)
+        sys.exit(f"weights were deleted, cannot create {missing}" if missing else 0)
     model, tok = load_trained(cfg, arm, seed)
     rule, K = rule_for(cfg, arm, seed), trained_budget(cfg, arm)
     marker_ids = model.backbone.marker_ids.tolist()
@@ -175,9 +200,7 @@ def main():
         for i in range(0, len(records), size):
             yield records[i : i + size], collate(items[i : i + size], "all", marker_ids, tok.pad_token_id, DEVICE)
 
-    records = load_records(cfg["dataset"], "val")
-    random.Random(SUBSET_SEED).shuffle(records)  # the fixed validation subset is a prefix of this order
-    probe_set, gradient_set = records[: cfg["probe_size"]], records[: cfg["gradient_size"]]
+    probe_set, gradient_set = probe_records(cfg)
 
     if "trace" in args.probe:
         rows = []

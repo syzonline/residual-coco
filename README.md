@@ -33,9 +33,10 @@ bash scripts/run_main.sh           # C and R with every intervention first, then
 - **GPU memory.** `micro_batch` is sized for a 48 GB card. Peaks measured on the largest batch of each fixed data order:
   32 GB for GSM8K at 0.5B, 41 GB at 1.5B and 33 GB for ProsQA. Lower it on smaller cards. If full fine-tuning still does not fit, use
   `configs/gsm_main_lora.yaml` for the whole matched block.
-
 - **Disk.** Every finished run keeps FP32 weights: 2 GB at 0.5B, 6 GB at 1.5B, and up to three times that while it
-  trains. The core study needs about 25 GB and all of `run_main.sh` about 55 GB.
+  trains. The core study needs about 25 GB and all of `run_main.sh` about 55 GB. `PRUNE=1 bash scripts/run_main.sh`
+  deletes the secondary arms' weights at the end, and `scripts/run_by_seed.sh` runs a follow-up one seed at a time and
+  deletes weights as it goes. Both check first that every prediction and diagnostic file is complete.
 
 Follow-ups are conditional on the main result: `bash scripts/run_followups.sh prosqa|size|k12|full|schedule|first_norm|direct`.
 
