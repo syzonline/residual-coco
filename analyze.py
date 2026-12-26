@@ -159,6 +159,12 @@ CONTRASTS = [
     ("R weights: intact − replay x1", [(1, "residual", "core"), (-1, "residual", "replay")]),
     ("C weights: intact − other question's inputs", [(1, "coconut", "core"), (-1, "coconut", "swap")]),
     ("R weights: intact − other question's inputs", [(1, "residual", "core"), (-1, "residual", "swap")]),
+    ("C weights: intact − no slots", [(1, "coconut", "core"), (-1, "coconut", "K0")]),
+    ("R weights: intact − no slots", [(1, "residual", "core"), (-1, "residual", "K0")]),
+    ("(R − C) in intact − no slots",
+     [(1, "residual", "core"), (-1, "residual", "K0"), (-1, "coconut", "core"), (1, "coconut", "K0")]),
+    ("(R − C) in intact − other question's inputs",
+     [(1, "residual", "core"), (-1, "residual", "swap"), (-1, "coconut", "core"), (1, "coconut", "swap")]),
     ("R weights: full R − first carry shortened",
      [(1, "residual", "rule_residual"), (-1, "residual", "rule_residual_first_short")]),
     ("M weights: per-example − fixed schedule",
@@ -250,6 +256,28 @@ def gradient_rows(cfg):
             out.append({"weights": NAMES[arm], "backward pass": NAMES[rule]}
                        | {f"s{t + 1}": f"{g:.3g}" for t, g in enumerate(norms)})
     return out
+
+
+def slot_rows(cfg):
+    """Loss of the text after the slots with a run's own slots, what replacing them adds, and the paired R - C."""
+    cost = {}
+    for arm in ORDER:
+        by = group(diagnostics(cfg, arm, "slots"), "id")
+        if by:
+            loss = {k: np.array([np.mean([r[k] for r in by[i]]) for i in sorted(by)]) for k in ("own", "none", "swap", "noise")}
+            cost[NAMES[arm]] = {"own slots": loss["own"]} | {
+                f"added by {label}": loss[k] - loss["own"]
+                for k, label in (("none", "no slots"), ("swap", "another question's"), ("noise", "random inputs"))
+            }
+    c, r = (cost.get(NAMES[arm]) for arm in ("coconut", "residual"))
+    if c and r:
+        cost["R − C, paired"] = {k: r[k] - c[k] for k in c}
+
+    def cell(values):
+        low, high = bootstrap(values, np.arange(len(values)))
+        return f"{values.mean():.2f} [{low:.2f}, {high:.2f}]"
+
+    return [{"weights": name} | {k: cell(v) for k, v in row.items()} for name, row in cost.items()]
 
 
 def figure(cfg, runs, traces, path):
@@ -351,6 +379,8 @@ def main():
     add("Training rule by inference rule (EM %)", cross, "Fixed weights within a row. Does not isolate gradient effects.")
     add("Inference budget (EM %)", horizon, f"Trained at K={trained_budget(cfg, 'residual')}. Larger K is extrapolation, "
         "and any change in K also shifts the end marker.")
+    add("What the slots are worth (nats per question, validation)", slot_rows(cfg), "Loss of the text that follows the "
+        "slots in the last stage. A positive addition means that the run reads its own slots. Intervals resample questions.")
     add("Flips between 6 and 12 slots", flip_counts)
     add("Residual embedding refinement at inference (Wang et al. eq. 3 only)", refine_rows(runs))
     add("One replaced transition (validation subset)", transition_rows(cfg))
