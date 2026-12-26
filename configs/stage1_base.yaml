@@ -3,6 +3,7 @@
 inherit: gsm_main.yaml
 warmup_from: gsm_full
 train_subset: 131072
+micro_batch: 16              # two runs fit side by side on 48 GB: GPUS=0,0 bash scripts/run_stage1.sh
 seeds: [17]
 stages:
   - {remove: 1, latents: 2, epochs: 1}
