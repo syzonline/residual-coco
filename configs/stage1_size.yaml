@@ -1,0 +1,3 @@
+# Recipe pilot, cell 3 of 4: slot inputs rescaled to token-embedding size.
+inherit: stage1_base.yaml
+slot_input: token

@@ -115,9 +115,10 @@ class State:
 
 
 class LatentReasoner(nn.Module):
-    def __init__(self, backbone, gated=False):
+    def __init__(self, backbone, gated=False, slot_rms=None):
         super().__init__()
         self.backbone = backbone
+        self.slot_rms = slot_rms  # None: slots receive N(s) as is. A number: rescaled to this RMS, for every arm
         self.gate = ConceptGate(backbone.core.config.hidden_size) if gated else None
 
     def _append(self, st, inputs, mask):
@@ -144,7 +145,9 @@ class LatentReasoner(nn.Module):
         if rule.read == "gate":
             memory = torch.zeros_like(h) if st.memory is None else st.memory
             h, st.memory = self.gate(h, memory)
-        elif rule.read == "refine" and st.t > 1:  # Wang et al. eq. 3, x_1 unchanged
+        if self.slot_rms is not None:
+            h = h * (self.slot_rms / h.pow(2).mean(-1, keepdim=True).sqrt().clamp_min(1e-12))
+        if rule.read == "refine" and st.t > 1:  # Wang et al. eq. 3, x_1 unchanged
             h = rule.alpha * st.x + (1 - rule.alpha) * h
         return h
 

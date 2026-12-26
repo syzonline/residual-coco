@@ -1,0 +1,3 @@
+# Recipe pilot, cell 4 of 4: both changes.
+inherit: stage1_lr.yaml
+slot_input: token

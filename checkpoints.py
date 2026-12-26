@@ -27,7 +27,8 @@ def build_model(cfg, arm, seed):
     torch.manual_seed(seed)
     backbone = load_backbone(path, tok, cfg["tuning"], cfg["lora"])
     torch.manual_seed(seed)
-    return LatentReasoner(backbone, gated=arm == "agclr").to(DEVICE), tok
+    slot_rms = {"norm": None, "token": backbone.token_rms}[cfg["slot_input"]]
+    return LatentReasoner(backbone, gated=arm == "agclr", slot_rms=slot_rms).to(DEVICE), tok
 
 
 def save_weights(model, path):
@@ -72,6 +73,7 @@ def describe(cfg, model):
         "total_parameters": sum(p.numel() for p in model.parameters()),
         "gate_parameters": sum(p.numel() for p in model.gate.parameters()) if model.gate else 0,
         "final_gain_frozen": not gain.requires_grad,
+        "slot_rms": model.slot_rms,
         "tied_embeddings": model.backbone.hf.config.tie_word_embeddings,
         "device": torch.cuda.get_device_name() if DEVICE == "cuda" else platform.processor() or "cpu",
         "versions": {

@@ -17,15 +17,18 @@ import torch
 from checkpoints import DEVICE, autocast, build_model, describe, load_weights, rule_for, save_weights
 from config import arm_stages, is_pruned, load_config, run_dir, write_rows
 from data import collate, encode, epoch_order, load_records, supervised_tokens
+from diagnostics import slot_use
 from evaluate import run_condition, summarize
 from rollout import RULES
 
 
-def lr_factor(step, total, warmup_frac):
-    """Linear warm-up, then cosine decay to zero."""
+def lr_factor(step, total, warmup_frac, decay):
+    """Linear warm-up, then cosine decay to zero or, with decay "none", the peak rate."""
     warm = max(1, round(total * warmup_frac))
     if step < warm:
         return (step + 1) / warm
+    if decay == "none":
+        return 1.0
     return 0.5 * (1 + math.cos(math.pi * (step - warm) / max(1, total - warm)))
 
 
@@ -51,6 +54,14 @@ def stage_loss(model, items, cfg, stage, rule, tok, marker_ids):
             total += model(batch, stage["latents"], rule).item()
         count += supervised_tokens(chunk, stage["remove"])
     return total / count
+
+
+def slot_reading(model, tok, items, cfg, rule, stage):
+    """Mean loss per question of the stage's text with intact, swapped, random and no slot inputs."""
+    model.eval()
+    rows = slot_use(model, tok, items, cfg, rule, stage)
+    model.train()
+    return {name: round(sum(r[name] for r in rows) / len(rows), 4) for name in rows[0]}
 
 
 def write_examples(path, items, cfg, stage, tok, marker_ids, n=3):
@@ -110,7 +121,7 @@ def main():
             params, lr=cfg["lr"][cfg["tuning"]], weight_decay=cfg["weight_decay"], fused=DEVICE == "cuda"
         )
         scheduler = torch.optim.lr_scheduler.LambdaLR(
-            optimizer, lambda step: lr_factor(step, total_updates, cfg["warmup_frac"])
+            optimizer, lambda step: lr_factor(step, total_updates, cfg["warmup_frac"], cfg["lr_decay"])
         )
         if DEVICE == "cuda":
             torch.cuda.reset_peak_memory_stats()
@@ -136,6 +147,11 @@ def main():
                     entry = {"stage": index + 1, "epoch": epoch + 1, "update": update, "of": total_updates}
                     entry |= {"loss": float(batch_loss), "grad_norm": float(grad_norm)}
                     log.write(json.dumps(entry | {"seconds": round(train_seconds + time.time() - began, 1)}) + "\n")
+                if cfg["slot_probe_every"] and stage["latents"] and update % cfg["slot_probe_every"] == 0:
+                    paused = time.time()
+                    reading = slot_reading(model, tok, val_items[:128], cfg, rule, stage)
+                    log.write(json.dumps({"stage": index + 1, "update": update, "slot_use": reading}) + "\n")
+                    began += time.time() - paused  # not training time
             train_seconds += time.time() - began
 
             model.eval()

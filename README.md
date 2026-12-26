@@ -67,6 +67,18 @@ python analyze.py     --config configs/gsm_main.yaml --split test
 
 The config file name is the experiment name. To change a setting, copy a config instead of editing it after a run.
 
+### Do the slots matter?
+
+If a trained model ignores its latent slots, no carry rule can change its answers, so check this before comparing arms.
+`scripts/run_slot_check.sh CONFIG` trains Coconut and tests it with its own slots, another question's slots and no slots.
+Two settings, applied to every arm, change the recipe. They depart from the main method, so report them in a separate table:
+
+- `slot_input: token` rescales slot inputs to token-embedding size. By default a slot receives `N(s)` as is, which is
+  400 to 750 times larger on Qwen2.5-0.5B.
+- `lr_decay: none` holds the learning rate after the warm-up instead of decaying it to zero within each stage.
+
+`scripts/run_stage1.sh` crosses the two on one latent stage. `slot_probe_every` logs slot use during training.
+
 ### Code map
 
 | File | Role |
@@ -76,7 +88,7 @@ The config file name is the experiment name. To change a setting, copy a config 
 | `data.py` | Preparation, serialization, masks, scoring |
 | `train.py`, `evaluate.py`, `diagnostics.py`, `analyze.py` | Curriculum, predictions, mechanism probes, tables and figure |
 | `checkpoints.py`, `config.py` | Model building and saving, paths and configs |
-| `tests/test_checks.py` | The three correctness checks |
+| `tests/test_checks.py` | The correctness checks |
 
 ## Method
 

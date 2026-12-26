@@ -18,6 +18,7 @@ class Backbone(nn.Module):
         self.hf = hf
         self.register_buffer("marker_ids", torch.tensor(marker_ids), persistent=False)
         self.marker_delta = None  # trainable marker rows, only in LoRA mode
+        self.token_rms = None  # RMS of the pretrained token embeddings
 
     @property
     def core(self):
@@ -86,12 +87,14 @@ def load_backbone(path, tok, tuning, lora):
         table = hf.get_input_embeddings().weight
     with torch.no_grad():
         known = table[: min(marker_ids)]
+        token_rms = known.pow(2).mean().sqrt().item()
         noise = torch.randn(len(MARKERS), table.shape[1], generator=torch.Generator().manual_seed(2026))
         rows = known.mean(0) + known.std(0) * noise
         table[marker_ids] = rows
         if not hf.config.tie_word_embeddings:
             hf.lm_head.weight[marker_ids] = rows
     backbone = Backbone(hf, marker_ids)
+    backbone.token_rms = token_rms
 
     if tuning == "lora":
         from peft import LoraConfig, inject_adapter_in_model

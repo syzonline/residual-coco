@@ -1,4 +1,4 @@
-"""Three focused checks on a tiny random Qwen2 in FP32 without dropout. Runs on CPU in seconds."""
+"""Focused checks on a tiny random Qwen2 in FP32 without dropout. Runs on CPU in seconds."""
 
 import pytest
 import torch
@@ -7,7 +7,9 @@ from transformers import Qwen2Config, Qwen2ForCausalLM
 
 from backbone import Backbone
 from data import collate
+from diagnostics import slot_use
 from rollout import RULES, LatentReasoner, Rule, State, carry_vector, next_state
+from train import lr_factor
 
 BOT, EOT, LATENT, EOS, PAD = 60, 61, 62, 1, 0
 ITEMS = [  # already tokenized: question, steps, delimiter + answer + EOS, answer-text flags
@@ -131,6 +133,45 @@ def test_cached_padded_batch_matches_full_prefix(model):
     full, stopped = (model(batch, 3, RULES[n]) for n in ("residual", "residual_stopgrad"))
     assert torch.equal(full, stopped)
     assert (grads["residual"] - grads["residual_stopgrad"]).norm() > 1e-3 * grads["residual"].norm()
+
+
+def test_token_sized_slots_change_only_the_input_length(model):
+    batch = batch_of(ITEMS)
+    ids, mask, norm = batch["prompt_ids"], batch["prompt_mask"], model.backbone.norm
+    pause = model(batch, 3, RULES["pause"])
+    model.slot_rms = 0.05
+
+    def fit(h):
+        return 0.05 * h / h.pow(2).mean(-1, keepdim=True).sqrt()
+
+    for name in ("coconut", "residual", "magnitude", "direction"):
+        trace = model.rollout(ids, mask, 3, RULES[name], record=True).trace
+        for s, x, _ in trace:
+            torch.testing.assert_close(x, fit(norm(s)), msg=name)
+        # The carry uses the vector that entered the first block, so the net update is z - x at the new size.
+        s, x, z = trace[0]
+        torch.testing.assert_close(trace[1][0], z if name == "coconut" else carry_vector(ARMS[name].carry, s, x, 1) + z - x)
+        logits = suffix_logits(model, model.rollout(ids, mask, 3, RULES[name]), batch)
+        for row, item in enumerate(ITEMS):
+            reference = full_prefix(model, item, 3, RULES[name])[0]
+            torch.testing.assert_close(logits[row, : len(reference)], reference, atol=1e-4, rtol=1e-4, msg=name)
+    assert torch.equal(model(batch, 3, RULES["pause"]), pause)  # pause slots are token embeddings already
+
+
+def test_slot_use_controls_and_learning_rate(model):
+    cfg = {"eval_batch": 2, "precision": "fp32"}
+    items, stage = ITEMS + [ITEMS[0] | {"question": [9, 9]}], {"remove": 1, "latents": 3}
+    tok = type("Tok", (), {"pad_token_id": PAD})
+    rows = slot_use(model, tok, items, cfg, RULES["residual"], stage)
+    for item, row in zip(items, rows):
+        batch = batch_of([item])
+        torch.testing.assert_close(row["own"], model(batch, 3, RULES["residual"]).item(), atol=1e-3, rtol=1e-3)
+        torch.testing.assert_close(row["none"], model(batch, 0, RULES["residual"]).item(), atol=1e-3, rtol=1e-3)
+        assert min(abs(row["own"] - row[k]) for k in ("swap", "noise")) > 1e-4
+
+    cosine, held = ([lr_factor(i, 1000, 0.05, d) for i in range(1000)] for d in ("cosine", "none"))
+    assert cosine[:50] == held[:50] and cosine[49] == 1.0 and cosine[-1] < 1e-4
+    assert set(held[49:]) == {1.0}
 
 
 def test_update_equations():

@@ -7,6 +7,7 @@ Probes
     transition  replace the carry once, at transition 3 of 6, from one shared state and history
     gradient    answer-NLL gradients at every slot with and without the explicit skip, and local VJPs
     schedule    median length ratio per step on training examples, for the fixed_magnitude arm
+    slots       loss of the last stage's own text with intact, swapped, random and no slot inputs, all of val
 """
 
 import argparse
@@ -17,9 +18,9 @@ import sys
 import torch
 
 from checkpoints import DEVICE, autocast, load_trained, rule_for
-from config import covers, is_pruned, load_config, run_dir, trained_budget, write_rows
+from config import arm_stages, covers, is_pruned, load_config, run_dir, trained_budget, write_rows
 from data import SUBSET_SEED, collate, encode, load_records
-from evaluate import answer_nll, decode_rows
+from evaluate import answer_nll, decode_rows, derangement, length_sorted
 from rollout import RULES, carry_vector, length_ratio, next_state
 
 BRANCHES = ("coconut", "magnitude", "direction", "residual")
@@ -157,6 +158,37 @@ def length_schedule(model, batches, cfg, rule, K):
     return torch.cat(ratios).median(0).values.tolist()
 
 
+@torch.no_grad()
+def slot_use(model, tok, items, cfg, rule, stage):
+    """Loss per question of the text this stage supervises, after four kinds of slot inputs.
+
+    `swap` uses the inputs of another question, `noise` random directions of the same length.
+    """
+    marker_ids, K = model.backbone.marker_ids.tolist(), stage["latents"]
+    order, donor = length_sorted(items), derangement(items)
+    groups = [order[i : i + cfg["eval_batch"]] for i in range(0, len(order), cfg["eval_batch"])]
+    batches = [collate([items[i] for i in g], stage["remove"], marker_ids, tok.pad_token_id, DEVICE) for g in groups]
+    generator, own, rows = torch.Generator().manual_seed(SUBSET_SEED), [None] * len(items), [{} for _ in items]
+    for group, batch in zip(groups, batches):
+        with autocast(cfg):
+            st = model.rollout(batch["prompt_ids"], batch["prompt_mask"], K, rule, record=True)
+        for row, i in enumerate(group):
+            own[i] = torch.stack([x[row] for _, x, _ in st.trace])
+    for group, batch in zip(groups, batches):
+        intact = torch.stack([own[i] for i in group])  # (B, K, d)
+        noise = torch.randn(intact.shape, generator=generator).to(intact)
+        noise *= intact.norm(dim=-1, keepdim=True) / noise.norm(dim=-1, keepdim=True)
+        inputs = {"own": intact, "swap": torch.stack([own[donor[i]] for i in group]), "noise": noise, "none": None}
+        for name, x in inputs.items():
+            with autocast(cfg):
+                slots, given = (0, None) if x is None else (K, x.unbind(1))
+                st = model.rollout(batch["prompt_ids"], batch["prompt_mask"], slots, rule, given)
+                loss = answer_nll(model, st, batch, "loss_mask").tolist()
+            for i, value in zip(group, loss):
+                rows[i][name] = value
+    return rows
+
+
 def probe_records(cfg):
     """The fixed validation subsets: a prefix of one shuffled order, for states and for gradients."""
     records = load_records(cfg["dataset"], "val")
@@ -171,6 +203,8 @@ def missing_probes(cfg, arm, seed, probes):
     for name, ids in (("trace", states), ("transition", states), ("gradient", gradients)):
         if name in probes and not covers(folder / f"{name}.jsonl", ids):
             missing.append(f"{name}.jsonl")
+    if "slots" in probes and not covers(folder / "slots.jsonl", [r["id"] for r in load_records(cfg["dataset"], "val")]):
+        missing.append("slots.jsonl")
     if "gradient" in probes and not (folder / "vjp.jsonl").exists():
         missing.append("vjp.jsonl")
     if "schedule" in probes and not (folder.parent / "schedule.json").exists():
@@ -183,7 +217,7 @@ def main():
     parser.add_argument("--config", required=True)
     parser.add_argument("--arm", required=True, choices=list(RULES))
     parser.add_argument("--seed", type=int, required=True)
-    probes = ["trace", "transition", "gradient", "schedule"]
+    probes = ["trace", "transition", "gradient", "schedule", "slots"]
     parser.add_argument("--probe", nargs="+", required=True, choices=probes)
     args = parser.parse_args()
     cfg, arm, seed = load_config(args.config), args.arm, args.seed
@@ -234,6 +268,11 @@ def main():
                 vjps += local_vjps(model, batch, RULES["residual"], K, generator)
         write_rows(folder / "gradient.jsonl", rows, **tags)
         write_rows(folder / "vjp.jsonl", vjps, **tags)
+
+    if "slots" in args.probe:
+        records = load_records(cfg["dataset"], "val")
+        rows = slot_use(model, tok, encode(records, tok), cfg, rule, arm_stages(cfg, arm)[-1])
+        write_rows(folder / "slots.jsonl", [{"id": r["id"], **row} for r, row in zip(records, rows)], **tags)
 
     if "schedule" in args.probe:
         train = load_records(cfg["dataset"], "train", cfg["schedule_size"])

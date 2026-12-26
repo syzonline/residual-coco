@@ -49,9 +49,12 @@ def derangement(items):
     return donor
 
 
-def answer_nll(model, st, batch):
-    """Summed -log p of the answer text per example, with the delimiter supplied. Consumes `st`."""
-    values, rows = model.suffix_nll(st, batch["suffix_ids"], batch["suffix_mask"], batch["score_mask"])
+def answer_nll(model, st, batch, scored="score_mask"):
+    """Summed -log p of the answer text per example, with the delimiter supplied. Consumes `st`.
+
+    scored="loss_mask" covers every supervised token instead, including the steps a stage keeps.
+    """
+    values, rows = model.suffix_nll(st, batch["suffix_ids"], batch["suffix_mask"], batch[scored])
     return torch.zeros(len(batch["suffix_ids"]), device=values.device).index_add(0, rows, values)
 
 

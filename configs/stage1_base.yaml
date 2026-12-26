@@ -1,0 +1,11 @@
+# Recipe pilot, cell 1 of 4: the main study's recipe. One latent stage, Coconut only, validation only.
+# The cells cross slot input size with learning rate. All start from the full-data warm-up.
+inherit: gsm_main.yaml
+warmup_from: gsm_full
+train_subset: 131072
+seeds: [17]
+stages:
+  - {remove: 1, latents: 2, epochs: 1}
+horizons: [0]
+max_new_tokens: {answer: 256, cot: 256}  # these models still write the remaining steps
+slot_probe_every: 128

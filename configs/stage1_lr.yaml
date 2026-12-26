@@ -1,0 +1,4 @@
+# Recipe pilot, cell 2 of 4: five times the learning rate, held constant after the warm-up.
+inherit: stage1_base.yaml
+lr: {full: 1.0e-4}
+lr_decay: none
