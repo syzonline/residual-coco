@@ -32,9 +32,9 @@ def degrees(u, v):
     return torch.rad2deg(2 * torch.atan2((u - v).norm(dim=-1), (u + v).norm(dim=-1)))
 
 
-def slot_metrics(rule, epsilon, t, s, x, z, x_next, s_next):
-    """Per-row measurements of slot t. x_next and s_next are None after the last slot."""
-    delta, carry = z - x, carry_vector(rule.carry, s, x, t, rule.schedule)
+def slot_metrics(rule, epsilon, t, s, x, delta, x_next, s_next):
+    """Per-row measurements of slot t and its net update. x_next and s_next are None after the last slot."""
+    carry = carry_vector(rule.carry, s, x, t, rule.schedule)
     u = carry / carry.norm(dim=-1, keepdim=True)
     orthogonal = delta - u * (u * delta).sum(-1, keepdim=True)
     out = {
@@ -67,9 +67,11 @@ def trace(model, batch, cfg, rule):
             break
         model.advance(st, rule)
     rows = [[{"t": 0, "nll": nll[0][i].item()}] for i in range(len(batch["prompt_ids"]))]
+    first = batch["prompt_mask"].sum(1)  # position of slot 1
     for t, (s, x, z) in enumerate(st.trace, start=1):
         s_next, x_next = st.trace[t][:2] if t < last else (None, None)
-        columns = {k: v.tolist() for k, v in slot_metrics(rule, epsilon, t, s, x, z, x_next, s_next).items()}
+        delta = z - x - model.backbone.added(first + t - 1)
+        columns = {k: v.tolist() for k, v in slot_metrics(rule, epsilon, t, s, x, delta, x_next, s_next).items()}
         for i, row in enumerate(rows):
             row.append({"t": t} | {k: v[i] for k, v in columns.items()})
             if t in nll:

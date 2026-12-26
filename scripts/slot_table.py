@@ -3,7 +3,8 @@
     python scripts/slot_table.py configs/stage1_base.yaml configs/stage1_both.yaml --arm coconut --need 10
 
 Reads the suites core, horizon and controls and the probe slots. A run passes if its own slots beat no slots and another
-question's slots by at least --need points of EM, with both paired 95% intervals above zero.
+question's slots by at least --need points of EM, with both paired 95% intervals above zero. With --gate, exit with an
+error unless swapping in another question's slots costs every listed run at least that many nats per question.
 """
 
 import argparse
@@ -20,13 +21,16 @@ parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.R
 parser.add_argument("configs", nargs="+")
 parser.add_argument("--arm", default="coconut")
 parser.add_argument("--need", type=float, default=10.0)
+parser.add_argument("--gate", type=float)
 args = parser.parse_args()
+swap_costs = []
 for path in args.configs:
     cfg = load_config(path)
     runs = Runs(cfg, "val")
     seeds = runs.seeds((args.arm, "core"), (args.arm, "K0"), (args.arm, "swap"))
     if not seeds:
         print(f"{cfg['name']} {args.arm}: not finished")
+        swap_costs.append(float("nan"))
         continue
     print(f"{cfg['name']} {args.arm}, seeds {seeds}: EM {100 * runs.values(args.arm, 'core', seeds).mean():.1f}%")
     margins = []
@@ -44,4 +48,7 @@ for path in args.configs:
             for k in ("swap", "noise", "none")
         )
         print(f"   loss of the kept text {loss['own'].mean():.2f} nats per question; replacing the slots adds: {extra}")
+    swap_costs.append((loss["swap"] - loss["own"]).mean() if rows else float("nan"))
     print("   SLOT_CHECK", "PASS" if min(margins[:2]) >= args.need else "FAIL")
+if args.gate is not None and not all(cost >= args.gate for cost in swap_costs):
+    sys.exit(f"GATE CLOSED: swapped slots cost {', '.join(f'{c:.2f}' for c in swap_costs)} nats, {args.gate} needed")

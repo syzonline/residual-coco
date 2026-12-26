@@ -82,8 +82,8 @@ Two settings, applied to every arm, change the recipe. They depart from the main
 
 `scripts/run_stage1.sh` crosses the two on one latent stage. `slot_probe_every` logs slot use during training.
 
-`configs/gpt2_warmup.yaml` and `configs/gpt2_stage1.yaml` run the same code on GPT-2 small, where the published Coconut does
-depend on its slots. If they show slot use there, a failure on Qwen is not a bug in our training loop.
+`scripts/run_gpt2.sh` runs the same code on GPT-2 small, where the published Coconut does depend on its slots. It first checks
+that one latent stage of our training produces slot use. Only then does it train C and R side by side (`configs/gpt2_main.yaml`).
 
 ### Code map
 

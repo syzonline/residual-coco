@@ -7,7 +7,7 @@ from transformers import GPT2Config, GPT2LMHeadModel, Qwen2Config, Qwen2ForCausa
 
 from backbone import Backbone, GPT2Backbone
 from data import collate
-from diagnostics import slot_use
+from diagnostics import slot_use, trace
 from rollout import RULES, LatentReasoner, Rule, State, carry_vector, next_state
 from train import lr_factor
 
@@ -166,6 +166,8 @@ def test_gpt2_position_embedding_is_not_part_of_the_update(gpt2):
         torch.testing.assert_close(first, x1 + core.wpe(mask.sum(1)))
         torch.testing.assert_close(s2, z1 if n == "coconut" else s1 + (z1 - first))
         torch.testing.assert_close(x2, core.ln_f(s2))
+        measured = trace(gpt2, batch, {"horizons": [0, 2]}, RULES[n])
+        torch.testing.assert_close(torch.tensor([row[1]["delta_norm"] for row in measured]), (z1 - first).norm(dim=-1))
 
 
 def test_token_sized_slots_change_only_the_input_length(model):

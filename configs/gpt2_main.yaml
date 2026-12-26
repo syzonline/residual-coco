@@ -1,0 +1,6 @@
+# C against R on GPT-2 small, where the published Coconut depends on its slots. All rows, published learning rate.
+# Another backbone and data budget than the main study, so report it in its own table.
+inherit: gpt2_warmup.yaml
+warmup_from: gpt2_warmup
+micro_batch: 32              # two runs fit side by side on 48 GB
+slot_probe_every: 1024
