@@ -328,6 +328,7 @@ def figure(cfg, runs, traces, path):
                     ax.fill_between(x, [r[f"{metric}_q25"] for r in rows], [r[f"{metric}_q75"] for r in rows], color=color, alpha=0.15, lw=0)
                     ax.plot(x, [r[metric] for r in rows], **style)
         ax.axvline(K, color=MUTED, linewidth=1, linestyle=(0, (2, 3)))
+        ax.margins(y=0.15)  # room for the label
         ax.annotate("trained K", (K, 1), xycoords=("data", "axes fraction"), xytext=(3, -9), textcoords="offset points", fontsize=7, color=MUTED)
         ax.set(title=title, xlabel=xlabel, xticks=range(0, max(cfg["horizons"]) + 1, 2))
         if metric in ("rms_s", "q"):

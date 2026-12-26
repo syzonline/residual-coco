@@ -7,8 +7,9 @@ interventions needed to explain any difference. "Residual Coconut" is a working 
 **Status (2026-12-26).** The 0.5B main study is finished: seven latent arms, three seeds, 32,768 training rows. On the
 GSM8K test set every latent arm scores 15 to 16%, against 46% for explicit CoT, and R − C is −0.4 points [−1.4, 0.6].
 **This does not test the carry rule**, because no arm uses its latent slots: removing them, or in C and R swapping in
-another question's, costs no accuracy. Four changes of recipe did not alter that on Qwen, while the same code does produce
-slot use on GPT-2 small, so C and R are now being compared there (see [Do the slots matter?](#do-the-slots-matter)).
+another question's, costs no accuracy, and [no recipe we tried](#do-the-slots-matter) changes that on Qwen. On GPT-2 small
+the same code does produce slot use, and there R does not improve on C either: 21.8% against 23.2% on validation,
+−1.4 points [−4.8, 2.0], one seed (see [C against R on GPT-2](#c-against-r-on-gpt-2)).
 The full specification is in [Residual-Coconut-Claude-Opus.md](Residual-Coconut-Claude-Opus.md).
 
 ## Run it on a server
@@ -95,8 +96,29 @@ another question's slots, and the rule fixed beforehand asked for at least 1 nat
 So no recipe is adopted for Qwen. This agrees with [published runs](https://arxiv.org/pdf/2610.06666) of the official Coconut code on
 Qwen2.5-0.5B-Instruct: 28.2% on GSM8K, against 27.3% without any reasoning.
 
+### C against R on GPT-2
+
 `scripts/run_gpt2.sh` runs the same code on GPT-2 small, where the published Coconut does depend on its slots. It first checks
-that one latent stage of our training produces slot use. Only then does it train C and R side by side (`configs/gpt2_main.yaml`).
+that one latent stage of our training produces slot use. Only then does it train C and R side by side (`configs/gpt2_main.yaml`,
+all 385,620 rows, learning rate 1e-4), from the same warm-up and with the carry as the only difference. Validation, seed 17:
+
+| | C | R | R − C |
+|---|---|---|---|
+| **EM %, six slots** | 23.2 | 21.8 | −1.4 [−4.8, 2.0] |
+| EM %, no slots | 6.6 | 8.4 | |
+| EM %, another question's slots | 2.0 | 1.2 | |
+| EM %, slots 3 to 6 repeat slot 2 | 7.0 | 18.4 | |
+| Points added by slots 3 to 6 | 16.2 | 3.4 | −12.8 [−17.2, −8.6] |
+| Median RMS of the raw state, slot 1 to slot 6 | 25 to 24 | 18 to 119 | |
+
+- Both models need their slots, so this comparison does test the rule. It shows no gain from R.
+- They use the slots differently. C stores something new in slots 2, 4 and 6, one per hidden step. R does most of its work by slot 2.
+- The likely reason is the shrinking step of [section 2](#2-what-the-raw-state-can-add). R's state only grows, so by slot 5 an update is
+  a fifth of the state it is added to, and the last two inputs differ by 6° against 35° in C. Showing that this is the cause needs a
+  retrained arm whose carry fades.
+- **Limits.** One seed. The same 500 questions chose the epoch. There are 5 latent epochs, against 22 in the official config, and a published
+  reproduction (`darpanaswal/coconut-gpt2-gsm`) scores 35.6% in this evaluator. After the first of the last two epochs R − C was
+  −5.2 points [−8.4, −2.2], so a single end-of-training snapshot is noisy.
 
 ### Code map
 
