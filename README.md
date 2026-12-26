@@ -4,8 +4,11 @@ Does carrying the unnormalized state across latent positions improve Coconut? Th
 Qwen2.5 models that differ only in what crosses the boundary between consecutive latent inputs, and runs the
 interventions needed to explain any difference. "Residual Coconut" is a working name, not a priority claim.
 
-**Status.** The code is implemented and passes its CPU checks. **No model has been trained and no GPU result
-exists yet.** `results/` stays empty until you run the scripts below. The full specification is in
+**Status (2026-12-26).** The 0.5B main study is finished: seven latent arms, three seeds, 32,768 training rows. On the
+GSM8K test set every latent arm scores 15 to 16%, against 46% for explicit CoT, and R − C is −0.4 points [−1.4, 0.6].
+**This does not test the carry rule**, because no arm uses its latent slots: removing them, or in C and R swapping in
+another question's, costs no accuracy. We are now looking for a recipe that makes the slots matter
+(see [Do the slots matter?](#do-the-slots-matter)). The full specification is in
 [Residual-Coconut-Claude-Opus.md](Residual-Coconut-Claude-Opus.md).
 
 ## Run it on a server
@@ -79,11 +82,14 @@ Two settings, applied to every arm, change the recipe. They depart from the main
 
 `scripts/run_stage1.sh` crosses the two on one latent stage. `slot_probe_every` logs slot use during training.
 
+`configs/gpt2_warmup.yaml` and `configs/gpt2_stage1.yaml` run the same code on GPT-2 small, where the published Coconut does
+depend on its slots. If they show slot use there, a failure on Qwen is not a bug in our training loop.
+
 ### Code map
 
 | File | Role |
 |---|---|
-| `backbone.py` | Everything Qwen-specific: raw state before the final norm, markers, cache forking, LoRA |
+| `backbone.py` | Everything model-specific: raw state before the final norm, markers, cache forking, LoRA. Qwen2 and GPT-2 |
 | `rollout.py` | Update functions, the latent loop, loss and greedy decoding. The only recurrence in the project |
 | `data.py` | Preparation, serialization, masks, scoring |
 | `train.py`, `evaluate.py`, `diagnostics.py`, `analyze.py` | Curriculum, predictions, mechanism probes, tables and figure |
@@ -133,7 +139,7 @@ result is exposed: `hidden_states[-1]` is $N(z)$, while `hidden_states[-2]` is t
 | $s_{t+1}=s_t+z_t$ | Counts $x_t$ twice, because $z_t=x_t+\Delta_t$ already |
 | $\Delta_t=N(z_t)-x_t$ | A different experiment |
 | Taking $s$ from `hidden_states[-1]`, then applying $N$ | Second normalization, and the gain enters as $\gamma\odot\gamma$ |
-| Porting to GPT-2 unchanged | `wpe` is added inside the model, so $z-x$ contains a position vector that R would accumulate |
+| Porting to GPT-2 unchanged | `wpe` is added inside the model, so $z-x$ contains a position vector that R would accumulate. `GPT2Backbone` subtracts it: $\Delta_t=z_t-x_t-p_t$ |
 
 ### 2. What the raw state can add
 
