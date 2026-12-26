@@ -55,7 +55,8 @@ def slot_metrics(rule, epsilon, t, s, x, z, x_next, s_next):
 def trace(model, batch, cfg, rule):
     """One row per example and slot up to the longest horizon, plus NLL at each listed budget."""
     horizons, last = set(cfg["horizons"]), max(cfg["horizons"])
-    epsilon = model.backbone.core.norm.variance_epsilon
+    norm = model.backbone.final_norm
+    epsilon = getattr(norm, "variance_epsilon", None) or norm.eps
     st = model.start(batch["prompt_ids"], batch["prompt_mask"])
     nll = {0: answer_nll(model, st.fork(), batch)}
     while True:
@@ -243,7 +244,7 @@ def main():
                 per_example = trace(model, batch, cfg, rule)
             rows += [{"id": r["id"], **row} for r, slots in zip(chunk, per_example) for row in slots]
         write_rows(folder / "trace.jsonl", rows, **tags)
-        gain = model.backbone.core.norm.weight.float()
+        gain = model.backbone.final_norm.weight.float()
         stats = {"rms": gain.pow(2).mean().sqrt(), "cv": gain.std() / gain.mean(), "min": gain.min(), "max": gain.max()}
         (folder / "final_gain.json").write_text(json.dumps({k: v.item() for k, v in stats.items()}, indent=2))
 

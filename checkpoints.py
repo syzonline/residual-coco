@@ -65,7 +65,7 @@ def load_trained(cfg, arm, seed):
 def describe(cfg, model):
     """Facts recorded next to every run."""
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
-    gain = model.backbone.core.norm.weight
+    gain = model.backbone.final_norm.weight
     return {
         "config": cfg,
         "model_path": str(find_model(cfg["model"])),

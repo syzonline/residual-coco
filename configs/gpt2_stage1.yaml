@@ -1,0 +1,6 @@
+# Positive control for our own training code: GPT-2 small, where the published Coconut depends on its slots.
+# One latent stage with the same rows as the stage1 cells. Learning rate and decay follow the published recipe.
+inherit: stage1_lr.yaml
+model: gpt2
+warmup_from: gpt2_warmup
+micro_batch: 64

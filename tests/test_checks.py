@@ -3,9 +3,9 @@
 import pytest
 import torch
 from torch.autograd.functional import jacobian
-from transformers import Qwen2Config, Qwen2ForCausalLM
+from transformers import GPT2Config, GPT2LMHeadModel, Qwen2Config, Qwen2ForCausalLM
 
-from backbone import Backbone
+from backbone import Backbone, GPT2Backbone
 from data import collate
 from diagnostics import slot_use
 from rollout import RULES, LatentReasoner, Rule, State, carry_vector, next_state
@@ -31,6 +31,16 @@ def model():
     with torch.no_grad():
         hf.model.norm.weight.copy_(0.5 + 2 * torch.rand(32))  # a nonuniform gain, as in trained models
     return LatentReasoner(Backbone(hf, [BOT, EOT, LATENT]), gated=True).eval()
+
+
+@pytest.fixture
+def gpt2():
+    torch.manual_seed(0)
+    config = GPT2Config(
+        vocab_size=64, n_embd=32, n_layer=2, n_head=4, n_positions=128, initializer_range=0.2,
+        resid_pdrop=0.0, embd_pdrop=0.0, attn_pdrop=0.0,
+    )
+    return LatentReasoner(GPT2Backbone(GPT2LMHeadModel(config).float(), [BOT, EOT, LATENT])).eval()
 
 
 def batch_of(items, remove=1):
@@ -81,9 +91,10 @@ def full_prefix(model, item, K, rule):
     st = State(s=z_and_h(e)[0][:, -1], cache=None, mask=None, pos=None)
     for t in range(1, K + 1):
         x = model.read(st, rule)
+        added = model.backbone.added(torch.tensor([e.shape[1]]))
         e = torch.cat([e, x[:, None]], dim=1)
         z = z_and_h(e)[0][:, -1]
-        st.s, st.x, st.t = next_state(rule.carry, st.s, x, z, t), x, t + 1
+        st.s, st.x, st.t = next_state(rule.carry, st.s, x, z, t, added=added), x, t + 1
     h = z_and_h(torch.cat([e, embed(batch["suffix_ids"])], dim=1))[1]
     logits = model.backbone.lm_head(h[:, -batch["suffix_ids"].shape[1] :])
     target = batch["suffix_ids"][0, 1:]  # every token after <eot> is supervised
@@ -133,6 +144,28 @@ def test_cached_padded_batch_matches_full_prefix(model):
     full, stopped = (model(batch, 3, RULES[n]) for n in ("residual", "residual_stopgrad"))
     assert torch.equal(full, stopped)
     assert (grads["residual"] - grads["residual_stopgrad"]).norm() > 1e-3 * grads["residual"].norm()
+
+
+def test_gpt2_position_embedding_is_not_part_of_the_update(gpt2):
+    batch = batch_of(ITEMS)
+    ids, mask, core = batch["prompt_ids"], batch["prompt_mask"], gpt2.backbone.core
+    for name in ("coconut", "residual", "pause"):
+        cached = suffix_logits(gpt2, gpt2.rollout(ids, mask, 3, RULES[name]), batch)
+        for row, item in enumerate(ITEMS):
+            reference = full_prefix(gpt2, item, 3, RULES[name])[0]
+            torch.testing.assert_close(cached[row, : len(reference)], reference, atol=1e-4, rtol=1e-4, msg=name)
+
+    # Record what really enters the first block, then rebuild both updates from the block outputs.
+    entered = []
+    hook = core.h[0].register_forward_pre_hook(lambda module, args: entered.append(args[0]))
+    traces = {n: gpt2.rollout(ids, mask, 2, RULES[n], record=True).trace for n in ("coconut", "residual")}
+    hook.remove()
+    slots = [e[:, 0] for e in entered if e.shape[1] == 1]  # C slots 1 and 2, then R slots 1 and 2
+    for n, first in (("coconut", slots[0]), ("residual", slots[2])):
+        (s1, x1, z1), (s2, x2, _) = traces[n]
+        torch.testing.assert_close(first, x1 + core.wpe(mask.sum(1)))
+        torch.testing.assert_close(s2, z1 if n == "coconut" else s1 + (z1 - first))
+        torch.testing.assert_close(x2, core.ln_f(s2))
 
 
 def test_token_sized_slots_change_only_the_input_length(model):

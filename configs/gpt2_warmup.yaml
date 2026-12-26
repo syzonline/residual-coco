@@ -1,0 +1,8 @@
+# Explicit-CoT warm-up of GPT-2 small on all rows, for configs that name it in warmup_from.
+inherit: gsm_main.yaml
+model: gpt2
+train_subset: null
+seeds: [17]
+micro_batch: 64
+lr: {full: 1.0e-4}
+lr_decay: none

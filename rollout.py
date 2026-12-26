@@ -40,12 +40,15 @@ def carry_vector(name, s, x, t, schedule=()):
     raise ValueError(name)
 
 
-def next_state(name, s, x, z, t, schedule=()):
-    """s_{t+1} in FP32. Coconut returns z itself, so it matches plain feedback bit for bit."""
+def next_state(name, s, x, z, t, schedule=(), added=0.0):
+    """s_{t+1} in FP32. Coconut returns z itself, so it matches plain feedback bit for bit.
+
+    `added` is what the backbone adds to x before its first block (GPT-2's position embedding, else 0).
+    """
     s, x, z = s.float(), x.float(), z.float()
     if name == "x":
         return z
-    return carry_vector(name, s, x, t, schedule) + (z - x)
+    return carry_vector(name, s, x, t, schedule) + (z - x - added)
 
 
 @dataclass(frozen=True)
@@ -161,7 +164,8 @@ class LatentReasoner(nn.Module):
 
     def advance(self, st, rule):
         """Transition from slot st.t to slot st.t + 1."""
-        st.s = next_state(rule.carry, st.s, st.x, st.z, st.t, rule.schedule)
+        added = self.backbone.added(st.pos - 1)  # st.pos is already past the slot that was just consumed
+        st.s = next_state(rule.carry, st.s, st.x, st.z, st.t, rule.schedule, added)
         st.t += 1
 
     def continue_slots(self, st, K, rule, inputs=None, record=False):
