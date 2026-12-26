@@ -8,6 +8,7 @@ from transformers import GPT2Config, GPT2LMHeadModel, Qwen2Config, Qwen2ForCausa
 from backbone import Backbone, GPT2Backbone
 from data import collate
 from diagnostics import slot_use, trace
+from evaluate import replaced_inputs
 from rollout import RULES, LatentReasoner, Rule, State, carry_vector, next_state
 from train import lr_factor
 
@@ -203,6 +204,12 @@ def test_slot_use_controls_and_learning_rate(model):
         torch.testing.assert_close(row["own"], model(batch, 3, RULES["residual"]).item(), atol=1e-3, rtol=1e-3)
         torch.testing.assert_close(row["none"], model(batch, 0, RULES["residual"]).item(), atol=1e-3, rtol=1e-3)
         assert min(abs(row["own"] - row[k]) for k in ("swap", "noise")) > 1e-4
+
+    own, other = torch.tensor([[[1.0], [2.0], [3.0], [4.0]]]), -torch.ones(1, 4, 1)
+    expected = {"swap": [-1, -1, -1, -1], "swap_1": [-1, 2, 3, 4], "swap_3": [1, 2, -1, 4], "hold_2": [1, 2, 2, 2]}
+    for control, values in expected.items():
+        assert replaced_inputs(control, own, other).flatten().tolist() == values, control
+    assert own.flatten().tolist() == [1, 2, 3, 4]
 
     cosine, held = ([lr_factor(i, 1000, 0.05, d) for i in range(1000)] for d in ("cosine", "none"))
     assert cosine[:50] == held[:50] and cosine[49] == 1.0 and cosine[-1] < 1e-4

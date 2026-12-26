@@ -165,6 +165,10 @@ CONTRASTS = [
      [(1, "residual", "core"), (-1, "residual", "K0"), (-1, "coconut", "core"), (1, "coconut", "K0")]),
     ("(R − C) in intact − other question's inputs",
      [(1, "residual", "core"), (-1, "residual", "swap"), (-1, "coconut", "core"), (1, "coconut", "swap")]),
+    ("C weights: intact − x2 repeated after slot 2", [(1, "coconut", "core"), (-1, "coconut", "hold_2")]),
+    ("R weights: intact − x2 repeated after slot 2", [(1, "residual", "core"), (-1, "residual", "hold_2")]),
+    ("(R − C) in intact − x2 repeated after slot 2",
+     [(1, "residual", "core"), (-1, "residual", "hold_2"), (-1, "coconut", "core"), (1, "coconut", "hold_2")]),
     ("R weights: full R − first carry shortened",
      [(1, "residual", "rule_residual"), (-1, "residual", "rule_residual_first_short")]),
     ("M weights: per-example − fixed schedule",
@@ -175,6 +179,19 @@ CONTRASTS = [
 def mean_em(runs, arm, cond):
     seeds = runs.seeds((arm, cond))
     return float(100 * runs.values(arm, cond, seeds).mean()) if seeds else None
+
+
+def per_slot_rows(runs):
+    """EM when a single slot is replaced, and when the slots after t bring nothing new. The last column of the second
+    kind is the intact run."""
+    out, K = [], trained_budget(runs.cfg, "residual")
+    for arm in ORDER:
+        if runs.seeds((arm, "swap_1")):
+            alone = {f"t={t}": mean_em(runs, arm, f"swap_{t}") for t in range(1, K + 1)}
+            held = {f"t={t}": mean_em(runs, arm, {1: "replay", K: "core"}.get(t, f"hold_{t}")) for t in range(1, K + 1)}
+            out += [{"arm": NAMES[arm], "slot inputs": "another question's in slot t only"} | alone,
+                    {"arm": NAMES[arm], "slot inputs": "x_t repeated in every later slot"} | held]
+    return out
 
 
 def refine_rows(runs):
@@ -381,6 +398,7 @@ def main():
         "and any change in K also shifts the end marker.")
     add("What the slots are worth (nats per question, validation)", slot_rows(cfg), "Loss of the text that follows the "
         "slots in the last stage. A positive addition means that the run reads its own slots. Intervals resample questions.")
+    add("Which slots the answer depends on (EM %)", per_slot_rows(runs), "All other slots keep the inputs of the intact run.")
     add("Flips between 6 and 12 slots", flip_counts)
     add("Residual embedding refinement at inference (Wang et al. eq. 3 only)", refine_rows(runs))
     add("One replaced transition (validation subset)", transition_rows(cfg))

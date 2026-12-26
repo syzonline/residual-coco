@@ -17,7 +17,7 @@ python scripts/slot_table.py configs/gpt2_stage1.yaml --gate 1
 
 for arm in coconut residual; do
   run="--config configs/gpt2_main.yaml --arm $arm --seed 17"
-  echo "python train.py $run && python evaluate.py $run --split val --suite core cross horizon controls && python diagnostics.py $run --probe trace slots"
+  echo "python train.py $run && python evaluate.py $run --split val --suite core cross horizon controls per_slot && python diagnostics.py $run --probe trace slots"
 done | GPUS=$GPU,$GPU python scripts/pool.py
 for arm in coconut residual; do python scripts/slot_table.py configs/gpt2_main.yaml --arm $arm; done
 python analyze.py --config configs/gpt2_main.yaml --split val

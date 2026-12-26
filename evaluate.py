@@ -7,6 +7,7 @@ Suites
     cross     other boundary rules at fixed weights, including the C/R two-by-two table
     horizon   the arm's own rule at every inference budget in the config
     controls  position-preserving replacements: replay x_1, and inputs from a different question
+    per_slot  the same slot by slot: another question's input in slot t only, or x_t repeated in every later slot
     refine    Wang et al. eq. 3 on the Coconut checkpoint; alpha is chosen on val and reused on test
     cost      synchronized latency and memory, no diagnostic hooks
 """
@@ -49,6 +50,20 @@ def derangement(items):
     return donor
 
 
+def replaced_inputs(control, own, other):
+    """Slot inputs (B, K, d) of a control: `swap` takes another question's, `swap_t` does so in slot t only, and
+    `hold_t` keeps the run's own up to slot t and repeats x_t afterwards."""
+    kind, _, t = control.partition("_")
+    if not t:
+        return other
+    x, t = own.clone(), int(t)
+    if kind == "swap":
+        x[:, t - 1] = other[:, t - 1]
+    else:
+        x[:, t:] = own[:, t - 1 : t]
+    return x
+
+
 def answer_nll(model, st, batch, scored="score_mask"):
     """Summed -log p of the answer text per example, with the delimiter supplied. Consumes `st`.
 
@@ -82,8 +97,8 @@ def run_condition(model, tok, records, items, cfg, rule, K, control=None, cot=Fa
     groups = [order[i : i + cfg["eval_batch"]] for i in range(0, len(order), cfg["eval_batch"])]
     batches = [collate([items[i] for i in g], "all", marker_ids, tok.pad_token_id, DEVICE) for g in groups]
 
-    trajectories = [None] * len(items)  # intact x_1..x_K of every question, needed by the swap control
-    if control == "swap":
+    trajectories = [None] * len(items)  # intact x_1..x_K of every question, needed by every control but replay
+    if control not in (None, "replay"):
         for group, batch in zip(groups, batches):
             with autocast(cfg):
                 st = model.rollout(batch["prompt_ids"], batch["prompt_mask"], K, rule, record=True)
@@ -96,15 +111,16 @@ def run_condition(model, tok, records, items, cfg, rule, K, control=None, cot=Fa
             st, inputs = model.start(batch["prompt_ids"], batch["prompt_mask"]), None
             if control == "replay":
                 inputs = [model.read(st, rule)] * K
-            elif control == "swap":
-                inputs = torch.stack([trajectories[donor[i]] for i in group]).unbind(1)
+            elif control:
+                own, other = (torch.stack([trajectories[i] for i in g]) for g in (group, [donor[i] for i in group]))
+                inputs = replaced_inputs(control, own, other).unbind(1)
             model.continue_slots(st, K, rule, inputs)
             nll = [None] * len(group) if cot else answer_nll(model, st.fork(), batch).tolist()
             limit = cfg["max_new_tokens"]["cot" if cot else "answer"]
             scored = decode_rows(model, tok, st, [records[i] for i in group], cfg["dataset"], limit)
         for i, row, value in zip(group, scored, nll):
             row |= {"K": K, "nll": value}
-            if control == "swap":
+            if control and control.startswith("swap"):
                 row["donor_id"] = records[donor[i]]["id"]
             rows.append(row)
     return rows
@@ -137,6 +153,9 @@ def suite_conditions(cfg, arm, seed, split, suite):
         return [(f"K{k}", own, k, None) for k in cfg["horizons"]]
     if suite == "controls":
         return [(name, own, K, name) for name in ("replay", "swap")] if K else []
+    if suite == "per_slot":  # hold_1 would be replay, and hold_K the intact run
+        names = [f"swap_{t}" for t in range(1, K + 1)] + [f"hold_{t}" for t in range(2, K)]
+        return [(name, own, K, name) for name in names]
     if suite == "refine" and arm == "coconut":
         alphas = cfg["refine_alphas"] if split == "val" else [chosen_alpha(cfg, seed)]
         return [(f"refine_{a}", replace(RULES["coconut"], read="refine", alpha=a), K, None) for a in alphas]
@@ -195,7 +214,7 @@ def main():
     parser.add_argument("--arm", required=True, choices=list(RULES))
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--split", required=True, choices=["val", "test"])
-    suites = ["core", "cross", "horizon", "controls", "refine", "cost"]
+    suites = ["core", "cross", "horizon", "controls", "per_slot", "refine", "cost"]
     parser.add_argument("--suite", nargs="+", required=True, choices=suites)
     args = parser.parse_args()
     cfg, arm, seed = load_config(args.config), args.arm, args.seed
