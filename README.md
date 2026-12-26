@@ -7,9 +7,9 @@ interventions needed to explain any difference. "Residual Coconut" is a working 
 **Status (2026-12-26).** The 0.5B main study is finished: seven latent arms, three seeds, 32,768 training rows. On the
 GSM8K test set every latent arm scores 15 to 16%, against 46% for explicit CoT, and R − C is −0.4 points [−1.4, 0.6].
 **This does not test the carry rule**, because no arm uses its latent slots: removing them, or in C and R swapping in
-another question's, costs no accuracy. We are now looking for a recipe that makes the slots matter
-(see [Do the slots matter?](#do-the-slots-matter)). The full specification is in
-[Residual-Coconut-Claude-Opus.md](Residual-Coconut-Claude-Opus.md).
+another question's, costs no accuracy. Four changes of recipe did not alter that on Qwen, while the same code does produce
+slot use on GPT-2 small, so C and R are now being compared there (see [Do the slots matter?](#do-the-slots-matter)).
+The full specification is in [Residual-Coconut-Claude-Opus.md](Residual-Coconut-Claude-Opus.md).
 
 ## Run it on a server
 
@@ -81,6 +81,19 @@ Two settings, applied to every arm, change the recipe. They depart from the main
 - `lr_decay: none` holds the learning rate after the warm-up instead of decaying it to zero within each stage.
 
 `scripts/run_stage1.sh` crosses the two on one latent stage. `slot_probe_every` logs slot use during training.
+Result on validation, Coconut, seed 17, 131,072 rows. The last column is the extra loss per question when a model gets
+another question's slots, and the rule fixed beforehand asked for at least 1 nat:
+
+| Backbone | Slot input | Learning rate | EM % | Swapped slots cost (nats) |
+|---|---|---|---|---|
+| Qwen2.5-0.5B | norm | 2e-5, cosine | 48.4 | +0.02 |
+| Qwen2.5-0.5B | token | 2e-5, cosine | 48.6 | −0.02 |
+| Qwen2.5-0.5B | norm | 1e-4, constant | 25.4 | 0.00 |
+| Qwen2.5-0.5B | token | 1e-4, constant | 28.0 | 0.00 |
+| GPT-2 small | norm | 1e-4, constant | 23.2 | **+1.77** |
+
+So no recipe is adopted for Qwen. This agrees with [published runs](https://arxiv.org/pdf/2610.06666) of the official Coconut code on
+Qwen2.5-0.5B-Instruct: 28.2% on GSM8K, against 27.3% without any reasoning.
 
 `scripts/run_gpt2.sh` runs the same code on GPT-2 small, where the published Coconut does depend on its slots. It first checks
 that one latent stage of our training produces slot use. Only then does it train C and R side by side (`configs/gpt2_main.yaml`).
