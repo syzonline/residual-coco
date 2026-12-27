@@ -42,12 +42,12 @@ bash scripts/run_step_decay.sh report                                # tables an
 
 ### Two servers
 
-The work is split by study, never by arm, so that every comparison stays on one GPU model.
+The work is split by study and seed, never by arm, so that the two models of every comparison are trained on the same GPU.
 
 | Server | GPU | Runs | Stores |
 |---|---|---|---|
-| 1 | RTX 4090, 48 GB | `confirm`: the 18 main runs, four side by side, BF16 | every finished run |
-| 2 | Tesla V100S, 32 GB | `native2`: the 6 two-slot runs, FP32 | every finished run and all extra checkpoints |
+| 1 | RTX 4090, 48 GB | `confirm`: the 18 main runs, four side by side, BF16. Then the `native2` pair of seed 43, FP32 | every finished run |
+| 2 | Tesla V100S, 32 GB | the `native2` pairs of seeds 17 and 29, FP32 | every finished run and all extra checkpoints |
 
 ```bash
 export RC_KEEP_CHECKPOINTS=1     # both servers: keep the weights after stages 1 to 3 and of the epoch not selected, in <run>/extra/
@@ -61,8 +61,8 @@ GPUS=0,0,0,0 bash scripts/run_step_decay.sh confirm
 export RSYNC_RSH="ssh -i /root/.ssh/residual_coco_sync -p <port of server 2>"
 EVERY=300 STORE=root@<server 2>:workspace/runs bash scripts/share_runs.sh gpt2_warmup gpt2_step_decay gpt2_step_decay_native2
 
-# Server 2, once the three warm-ups have arrived.
-GPUS=0,0 bash scripts/run_step_decay.sh native2
+# Server 2, once the warm-ups have arrived. It uses the same two MPS lines, which make it 19% faster.
+GPUS=0,0 SEEDS="17 29" bash scripts/run_step_decay.sh native2
 ```
 
 Both servers end up with every finished run, so either one can build the reports. On server 2 the sharing key may only run `rsync` inside the project

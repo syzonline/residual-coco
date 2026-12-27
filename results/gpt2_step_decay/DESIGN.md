@@ -79,8 +79,11 @@ recurrent model, with a constant decay per step and no stored slot per iteration
 - **Side by side.** Four runs share the GPU at the brief's micro-batch of 32, with NVIDIA MPS so that their kernels overlap. Together they train 494 examples per
   second, against 425 without MPS and 263 for two runs. Training hours are therefore only comparable between equally loaded runs. Inference is timed
   without MPS and with nothing else running.
-- **Two servers, split by study and never by arm.** All 18 main runs use one RTX 4090 in BF16, so hardware cannot explain any primary or secondary difference.
-  The native two-slot pair runs on a Tesla V100S. That GPU has no BF16 hardware and trains 1.4 times as fast in FP32 as with emulated BF16, so both of its arms
-  use FP32. Setting that pair next to truncated six-slot models also crosses hardware and precision, so that comparison is descriptive.
+- **Two servers, split by study and seed, never by arm.** All 18 main runs use one RTX 4090 in BF16, so hardware cannot explain any primary or secondary
+  difference. The native two-slot study uses FP32 for every run, because seeds 17 and 29 run on a Tesla V100S, which has no BF16 hardware. Seed 43 follows on the
+  4090, since the V100S has a quarter of its speed. Both arms of a seed always share a GPU. Setting this study next to truncated six-slot models also crosses
+  precision and partly hardware, so that comparison is descriptive.
+- **Size of the hardware effect.** The shared starting model of seed 17 gets the same verdict on 497 of 500 validation questions on the V100S in FP32 as on the
+  4090 in BF16 (exact match 30.0 against 29.8).
 - **Extra checkpoints.** The weights after stages 1 to 3 and of the epoch that was not selected are kept on the second server. They are not used for selection.
 - **Slot losses** are saved per question after stage 2 as well as stage 3. It costs seconds, and stage 1 has too few slots for either control.
