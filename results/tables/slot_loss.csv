@@ -1,0 +1,33 @@
+study,arm,measure,nats_per_question,ci_low,ci_high
+stage1_base,coconut,own slots,8.36744,7.59799,9.19061
+stage1_base,coconut,added by no slots,-0.0617058,-0.149141,0.0240103
+stage1_base,coconut,added by another question's slots,0.0152487,-0.0634022,0.0988342
+stage1_base,coconut,added by random inputs,0.00411294,-0.123709,0.12938
+stage1_size,coconut,own slots,8.35807,7.60311,9.18325
+stage1_size,coconut,added by no slots,0.0588851,-0.0343283,0.149353
+stage1_size,coconut,added by another question's slots,-0.0163998,-0.0348736,0.00218645
+stage1_size,coconut,added by random inputs,0.0029774,-0.0375955,0.0445638
+stage1_lr,coconut,own slots,11.4504,10.5536,12.3823
+stage1_lr,coconut,added by no slots,-0.0030843,-0.036079,0.02939
+stage1_lr,coconut,added by another question's slots,-0.00198633,-0.01365,0.00928882
+stage1_lr,coconut,added by random inputs,-5.20711e-05,-0.0291687,0.0285298
+stage1_both,coconut,own slots,11.4492,10.561,12.3733
+stage1_both,coconut,added by no slots,-0.00959692,-0.0714065,0.0505083
+stage1_both,coconut,added by another question's slots,-0.00256891,-0.0177249,0.0137278
+stage1_both,coconut,added by random inputs,-0.00716982,-0.0348119,0.0210034
+gpt2_stage1,coconut,own slots,12.4295,11.419,13.4955
+gpt2_stage1,coconut,added by no slots,1.59171,1.30402,1.86918
+gpt2_stage1,coconut,added by another question's slots,1.7716,1.5059,2.04425
+gpt2_stage1,coconut,added by random inputs,1.3495,1.04819,1.64357
+gpt2_main,coconut,own slots,3.71599,3.46418,3.97324
+gpt2_main,coconut,added by no slots,1.10678,0.90286,1.30949
+gpt2_main,coconut,added by another question's slots,3.06561,2.72863,3.42035
+gpt2_main,coconut,added by random inputs,1.147,0.945774,1.3487
+gpt2_main,residual,own slots,3.89338,3.62119,4.17224
+gpt2_main,residual,added by no slots,0.980678,0.775631,1.18541
+gpt2_main,residual,added by another question's slots,2.63098,2.30831,2.95539
+gpt2_main,residual,added by random inputs,1.17542,0.947705,1.41171
+gpt2_main,R − C,own slots,0.177389,0.00955744,0.35158
+gpt2_main,R − C,added by no slots,-0.1261,-0.324074,0.0613314
+gpt2_main,R − C,added by another question's slots,-0.434634,-0.71553,-0.153658
+gpt2_main,R − C,added by random inputs,0.0284189,-0.174657,0.231694

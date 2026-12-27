@@ -1,0 +1,9 @@
+contrast,seeds,difference_pp,ci_low,ci_high,seed_sd,per_seed,wins,losses
+R − C (primary),1,-0.2,-2.4,2.0,,-0.2,15,16
+C weights: R rule − C rule,1,0.2,0.0,0.6,,+0.2,1,0
+R weights: R rule − C rule,1,0.0,-1.0,1.0,,+0.0,3,3
+C weights: intact − replay x1,1,-0.8,-1.6,-0.2,,-0.8,0,4
+R weights: intact − replay x1,1,-0.4,-1.4,0.4,,-0.4,2,4
+C weights: intact − other question's inputs,1,-0.6,-1.4,0.0,,-0.6,0,3
+R weights: intact − other question's inputs,1,-0.2,-0.6,0.0,,-0.2,0,1
+R weights: full R − first carry shortened,1,-0.4,-1.0,0.0,,-0.4,0,2

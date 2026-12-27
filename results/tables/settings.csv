@@ -1,0 +1,23 @@
+setting,gpt2_main,gpt2_stage1,gpt2_warmup,gsm_full,gsm_main,gsm_pilot,stage1_base,stage1_both,stage1_lr,stage1_size
+model,gpt2,gpt2,gpt2,Qwen2.5-0.5B,Qwen2.5-0.5B,Qwen2.5-0.5B,Qwen2.5-0.5B,Qwen2.5-0.5B,Qwen2.5-0.5B,Qwen2.5-0.5B
+tuning,full,full,full,full,full,full,full,full,full,full
+trainable parameters,124442112,124442112,124442112,494032768,494032768,494032768,494032768,494032768,494032768,494032768
+arms,"coconut, residual",coconut,warmup,warmup,"warmup, pause, coconut, residual, agclr, magnitude, direction, residual_stopgrad","warmup, coconut, residual",coconut,coconut,coconut,coconut
+seeds,17,17,17,17,"17, 29, 43",17,17,17,17,17
+dataset,gsm_aug,gsm_aug,gsm_aug,gsm_aug,gsm_aug,gsm_aug,gsm_aug,gsm_aug,gsm_aug,gsm_aug
+training rows,385620,131072,385620,385620,32768,4096,131072,131072,131072,131072
+warm-up,"2 epochs of explicit reasoning, from gpt2_warmup","2 epochs of explicit reasoning, from gpt2_warmup","2 epochs of explicit reasoning, from gpt2_warmup","2 epochs of explicit reasoning, from gsm_full","2 epochs of explicit reasoning, from gsm_main","2 epochs of explicit reasoning, from gsm_pilot","2 epochs of explicit reasoning, from gsm_full","2 epochs of explicit reasoning, from gsm_full","2 epochs of explicit reasoning, from gsm_full","2 epochs of explicit reasoning, from gsm_full"
+latent stages,"hide 1 step(s), 2 slots, 1 epoch(s); hide 2 step(s), 4 slots, 1 epoch(s); hide 3 step(s), 6 slots, 1 epoch(s); hide all step(s), 6 slots, 2 epoch(s)","hide 1 step(s), 2 slots, 1 epoch(s)","none, warm-up only","none, warm-up only","hide 1 step(s), 2 slots, 1 epoch(s); hide 2 step(s), 4 slots, 1 epoch(s); hide 3 step(s), 6 slots, 1 epoch(s); hide all step(s), 6 slots, 2 epoch(s)","hide 1 step(s), 2 slots, 1 epoch(s); hide 2 step(s), 4 slots, 1 epoch(s); hide 3 step(s), 6 slots, 1 epoch(s); hide all step(s), 6 slots, 2 epoch(s)","hide 1 step(s), 2 slots, 1 epoch(s)","hide 1 step(s), 2 slots, 1 epoch(s)","hide 1 step(s), 2 slots, 1 epoch(s)","hide 1 step(s), 2 slots, 1 epoch(s)"
+optimizer,"AdamW, reset at every stage","AdamW, reset at every stage","AdamW, reset at every stage","AdamW, reset at every stage","AdamW, reset at every stage","AdamW, reset at every stage","AdamW, reset at every stage","AdamW, reset at every stage","AdamW, reset at every stage","AdamW, reset at every stage"
+batch size,64,64,64,64,64,64,64,64,64,64
+micro-batch,32,64,64,32,32,32,16,16,16,16
+peak learning rate,0.0001,0.0001,0.0001,2e-05,2e-05,2e-05,2e-05,0.0001,0.0001,2e-05
+learning rate after its warm-up,constant,constant,constant,cosine to 0 within each stage,cosine to 0 within each stage,cosine to 0 within each stage,cosine to 0 within each stage,constant,constant,cosine to 0 within each stage
+learning-rate warm-up,5% of each stage,5% of each stage,5% of each stage,5% of each stage,5% of each stage,5% of each stage,5% of each stage,5% of each stage,5% of each stage,5% of each stage
+weight decay,0.01,0.01,0.01,0.01,0.01,0.01,0.01,0.01,0.01,0.01
+gradient clipping,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0
+slot input,N(s) as is,N(s) as is,N(s) as is,N(s) as is,N(s) as is,N(s) as is,N(s) as is,N(s) rescaled to token size,N(s) as is,N(s) rescaled to token size
+precision,"FP32 weights, bf16 autocast","FP32 weights, bf16 autocast","FP32 weights, bf16 autocast","FP32 weights, bf16 autocast","FP32 weights, bf16 autocast","FP32 weights, bf16 autocast","FP32 weights, bf16 autocast","FP32 weights, bf16 autocast","FP32 weights, bf16 autocast","FP32 weights, bf16 autocast"
+new tokens allowed,32,256,256,256,32,32,256,256,256,256
+hardware,NVIDIA GeForce RTX 4090,NVIDIA GeForce RTX 4090,NVIDIA GeForce RTX 4090,NVIDIA GeForce RTX 4090,NVIDIA GeForce RTX 4090,NVIDIA GeForce RTX 4090,NVIDIA GeForce RTX 4090,NVIDIA GeForce RTX 4090,NVIDIA GeForce RTX 4090,NVIDIA GeForce RTX 4090
+software,"python 3.12.13, torch 2.12.1+cu130, transformers 4.51.3, peft 0.15.2","python 3.12.13, torch 2.12.1+cu130, transformers 4.51.3, peft 0.15.2","python 3.12.13, torch 2.12.1+cu130, transformers 4.51.3, peft 0.15.2","python 3.12.13, torch 2.12.1+cu130, transformers 4.51.3, peft 0.15.2","python 3.12.13, torch 2.12.1+cu130, transformers 4.51.3, peft 0.15.2","python 3.12.13, torch 2.12.1+cu130, transformers 4.51.3, peft 0.15.2","python 3.12.13, torch 2.12.1+cu130, transformers 4.51.3, peft 0.15.2","python 3.12.13, torch 2.12.1+cu130, transformers 4.51.3, peft 0.15.2","python 3.12.13, torch 2.12.1+cu130, transformers 4.51.3, peft 0.15.2","python 3.12.13, torch 2.12.1+cu130, transformers 4.51.3, peft 0.15.2"

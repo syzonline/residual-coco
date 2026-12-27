@@ -1,0 +1,121 @@
+weights,arm,condition,meaning,em_pct,text_loss,added_loss,ci_low,ci_high
+gpt2_main after stage 3,coconut,own,own slots (the normal run),,7.87976,0.0,0.0,0.0
+gpt2_main after stage 3,coconut,none,no slots,,9.95123,2.07147,1.78275,2.3631
+gpt2_main after stage 3,coconut,swap_all,another question's inputs in every slot,,11.2343,3.3545,2.98163,3.72842
+gpt2_main after stage 3,coconut,replay,x_1 repeated in every slot,,9.54599,1.66623,1.4141,1.92548
+gpt2_main after stage 3,coconut,swap_1,another question's input in slot 1 only,,7.88005,0.000282836,-0.0096625,0.0100616
+gpt2_main after stage 3,coconut,only_1,"own input in slot 1 only, another question's elsewhere",,11.195,3.31521,2.94594,3.68686
+gpt2_main after stage 3,coconut,swap_2,another question's input in slot 2 only,,8.66355,0.783783,0.607473,0.968147
+gpt2_main after stage 3,coconut,hold_2,x_2 repeated in every slot after 2,,9.88321,2.00344,1.70707,2.32103
+gpt2_main after stage 3,coconut,swap_after_2,"own inputs up to slot 2, another question's after it",,10.2495,2.36969,2.06756,2.67849
+gpt2_main after stage 3,coconut,only_2,"own input in slot 2 only, another question's elsewhere",,10.2659,2.38618,2.0824,2.69621
+gpt2_main after stage 3,coconut,swap_3,another question's input in slot 3 only,,7.89145,0.011686,-0.0166933,0.0406719
+gpt2_main after stage 3,coconut,hold_3,x_3 repeated in every slot after 3,,8.76256,0.882796,0.678026,1.09589
+gpt2_main after stage 3,coconut,swap_after_3,"own inputs up to slot 3, another question's after it",,10.1028,2.22304,1.93416,2.51884
+gpt2_main after stage 3,coconut,only_3,"own input in slot 3 only, another question's elsewhere",,11.0853,3.20551,2.85058,3.56492
+gpt2_main after stage 3,coconut,swap_4,another question's input in slot 4 only,,9.15542,1.27566,1.05922,1.50394
+gpt2_main after stage 3,coconut,hold_4,x_4 repeated in every slot after 4,,8.44815,0.568384,0.395491,0.751754
+gpt2_main after stage 3,coconut,swap_after_4,"own inputs up to slot 4, another question's after it",,8.69987,0.820108,0.633194,1.00889
+gpt2_main after stage 3,coconut,only_4,"own input in slot 4 only, another question's elsewhere",,9.60241,1.72264,1.46317,1.98392
+gpt2_main after stage 3,coconut,swap_5,another question's input in slot 5 only,,7.85893,-0.0208367,-0.0612247,0.0185189
+gpt2_main after stage 3,coconut,hold_5,x_5 repeated in every slot after 5,,8.08993,0.210168,0.0850104,0.346133
+gpt2_main after stage 3,coconut,swap_after_5,"own inputs up to slot 5, another question's after it",,8.53784,0.658074,0.491817,0.827214
+gpt2_main after stage 3,coconut,only_5,"own input in slot 5 only, another question's elsewhere",,11.0685,3.18878,2.82806,3.55352
+gpt2_main after stage 3,coconut,swap_6,another question's input in slot 6 only,,8.53784,0.658074,0.491817,0.827214
+gpt2_main after stage 3,coconut,only_6,"own input in slot 6 only, another question's elsewhere",,10.1582,2.27844,1.96446,2.59916
+gpt2_main after stage 3,residual,own,own slots (the normal run),,7.96918,0.0,0.0,0.0
+gpt2_main after stage 3,residual,none,no slots,,8.93298,0.963799,0.762568,1.163
+gpt2_main after stage 3,residual,swap_all,another question's inputs in every slot,,10.2105,2.24133,1.95843,2.53372
+gpt2_main after stage 3,residual,replay,x_1 repeated in every slot,,8.5979,0.628719,0.487455,0.773823
+gpt2_main after stage 3,residual,swap_1,another question's input in slot 1 only,,7.99688,0.0276966,-0.0102116,0.0652502
+gpt2_main after stage 3,residual,only_1,"own input in slot 1 only, another question's elsewhere",,10.0008,2.03166,1.75892,2.30955
+gpt2_main after stage 3,residual,swap_2,another question's input in slot 2 only,,8.78908,0.819903,0.650929,1.00079
+gpt2_main after stage 3,residual,hold_2,x_2 repeated in every slot after 2,,8.47836,0.509182,0.371713,0.658941
+gpt2_main after stage 3,residual,swap_after_2,"own inputs up to slot 2, another question's after it",,8.90003,0.930851,0.755826,1.1053
+gpt2_main after stage 3,residual,only_2,"own input in slot 2 only, another question's elsewhere",,9.01158,1.0424,0.857594,1.22846
+gpt2_main after stage 3,residual,swap_3,another question's input in slot 3 only,,8.09763,0.128453,0.0654396,0.194521
+gpt2_main after stage 3,residual,hold_3,x_3 repeated in every slot after 3,,8.06018,0.0909999,0.0314201,0.153057
+gpt2_main after stage 3,residual,swap_after_3,"own inputs up to slot 3, another question's after it",,8.59995,0.63077,0.489888,0.772864
+gpt2_main after stage 3,residual,only_3,"own input in slot 3 only, another question's elsewhere",,9.7124,1.74322,1.49774,1.99627
+gpt2_main after stage 3,residual,swap_4,another question's input in slot 4 only,,8.04939,0.080212,0.0289849,0.132068
+gpt2_main after stage 3,residual,hold_4,x_4 repeated in every slot after 4,,7.98909,0.0199103,-0.002744,0.0449557
+gpt2_main after stage 3,residual,swap_after_4,"own inputs up to slot 4, another question's after it",,8.34354,0.374366,0.267382,0.483401
+gpt2_main after stage 3,residual,only_4,"own input in slot 4 only, another question's elsewhere",,9.79761,1.82843,1.57126,2.09154
+gpt2_main after stage 3,residual,swap_5,another question's input in slot 5 only,,8.07599,0.106809,0.0524852,0.162378
+gpt2_main after stage 3,residual,hold_5,x_5 repeated in every slot after 5,,7.97185,0.00266833,-0.00456835,0.00990791
+gpt2_main after stage 3,residual,swap_after_5,"own inputs up to slot 5, another question's after it",,8.10195,0.13277,0.0725473,0.195748
+gpt2_main after stage 3,residual,only_5,"own input in slot 5 only, another question's elsewhere",,9.81878,1.8496,1.58883,2.11737
+gpt2_main after stage 3,residual,swap_6,another question's input in slot 6 only,,8.10195,0.13277,0.0725473,0.195748
+gpt2_main after stage 3,residual,only_6,"own input in slot 6 only, another question's elsewhere",,9.82773,1.85855,1.59681,2.12508
+gpt2_main,coconut,own,own slots (the normal run),23.4,3.71576,0.0,0.0,0.0
+gpt2_main,coconut,none,no slots,6.4,4.82297,1.10722,0.903605,1.30979
+gpt2_main,coconut,swap_all,another question's inputs in every slot,2.0,6.78509,3.06934,2.73178,3.42516
+gpt2_main,coconut,replay,x_1 repeated in every slot,10.8,4.70964,0.99388,0.796375,1.19563
+gpt2_main,coconut,swap_1,another question's input in slot 1 only,23.0,3.71572,-3.89787e-05,-0.00999535,0.0103293
+gpt2_main,coconut,only_1,"own input in slot 1 only, another question's elsewhere",2.0,6.73962,3.02387,2.69203,3.37274
+gpt2_main,coconut,swap_2,another question's input in slot 2 only,15.4,4.45689,0.741136,0.56089,0.930511
+gpt2_main,coconut,hold_2,x_2 repeated in every slot after 2,6.8,5.01124,1.29548,1.06895,1.53708
+gpt2_main,coconut,swap_after_2,"own inputs up to slot 2, another question's after it",5.0,5.77914,2.06338,1.7844,2.35412
+gpt2_main,coconut,only_2,"own input in slot 2 only, another question's elsewhere",5.2,5.78726,2.0715,1.79289,2.35954
+gpt2_main,coconut,swap_3,another question's input in slot 3 only,22.2,3.72902,0.0132609,-0.0160136,0.0427185
+gpt2_main,coconut,hold_3,x_3 repeated in every slot after 3,12.0,4.39635,0.680597,0.51663,0.855098
+gpt2_main,coconut,swap_after_3,"own inputs up to slot 3, another question's after it",4.4,5.63919,1.92343,1.66077,2.19492
+gpt2_main,coconut,only_3,"own input in slot 3 only, another question's elsewhere",2.8,6.62473,2.90897,2.58897,3.24671
+gpt2_main,coconut,swap_4,another question's input in slot 4 only,7.4,4.93904,1.22329,1.01026,1.44855
+gpt2_main,coconut,hold_4,x_4 repeated in every slot after 4,19.2,3.99519,0.279434,0.180857,0.384266
+gpt2_main,coconut,swap_after_4,"own inputs up to slot 4, another question's after it",14.8,4.29916,0.583399,0.439539,0.734366
+gpt2_main,coconut,only_4,"own input in slot 4 only, another question's elsewhere",9.2,5.26963,1.55387,1.32316,1.79725
+gpt2_main,coconut,swap_5,another question's input in slot 5 only,23.8,3.70711,-0.00864456,-0.0368544,0.0186594
+gpt2_main,coconut,hold_5,x_5 repeated in every slot after 5,21.6,3.88279,0.167035,0.0943692,0.2432
+gpt2_main,coconut,swap_after_5,"own inputs up to slot 5, another question's after it",16.4,4.20493,0.489177,0.356358,0.631076
+gpt2_main,coconut,only_5,"own input in slot 5 only, another question's elsewhere",2.0,6.72911,3.01335,2.68165,3.36292
+gpt2_main,coconut,swap_6,another question's input in slot 6 only,16.4,4.20493,0.489177,0.356358,0.631076
+gpt2_main,coconut,only_6,"own input in slot 6 only, another question's elsewhere",3.2,5.94143,2.22567,1.9269,2.53668
+gpt2_main,residual,own,own slots (the normal run),21.6,3.89472,0.0,0.0,0.0
+gpt2_main,residual,none,no slots,8.2,4.87669,0.981966,0.777503,1.18696
+gpt2_main,residual,swap_all,another question's inputs in every slot,1.2,6.52569,2.63097,2.30848,2.95514
+gpt2_main,residual,replay,x_1 repeated in every slot,12.2,4.54462,0.649899,0.470779,0.832887
+gpt2_main,residual,swap_1,another question's input in slot 1 only,20.0,3.91506,0.02034,-0.0223007,0.0629607
+gpt2_main,residual,only_1,"own input in slot 1 only, another question's elsewhere",3.2,6.34861,2.45389,2.14736,2.76975
+gpt2_main,residual,swap_2,another question's input in slot 2 only,12.4,5.07855,1.18383,0.943568,1.43522
+gpt2_main,residual,hold_2,x_2 repeated in every slot after 2,18.4,4.39779,0.503069,0.328214,0.696465
+gpt2_main,residual,swap_after_2,"own inputs up to slot 2, another question's after it",8.0,5.28641,1.39169,1.15957,1.63122
+gpt2_main,residual,only_2,"own input in slot 2 only, another question's elsewhere",7.2,5.39179,1.49706,1.25819,1.73835
+gpt2_main,residual,swap_3,another question's input in slot 3 only,18.0,4.0913,0.196581,0.0891378,0.305602
+gpt2_main,residual,hold_3,x_3 repeated in every slot after 3,19.6,4.07122,0.176498,0.0719489,0.291378
+gpt2_main,residual,swap_after_3,"own inputs up to slot 3, another question's after it",11.8,4.90848,1.01376,0.801536,1.23256
+gpt2_main,residual,only_3,"own input in slot 3 only, another question's elsewhere",4.4,5.94625,2.05152,1.76489,2.34383
+gpt2_main,residual,swap_4,another question's input in slot 4 only,19.4,4.02108,0.126361,0.0342063,0.220512
+gpt2_main,residual,hold_4,x_4 repeated in every slot after 4,22.2,3.93797,0.0432437,-0.00553472,0.100216
+gpt2_main,residual,swap_after_4,"own inputs up to slot 4, another question's after it",14.8,4.53068,0.635962,0.471805,0.813281
+gpt2_main,residual,only_4,"own input in slot 4 only, another question's elsewhere",3.0,6.07941,2.18469,1.88935,2.47582
+gpt2_main,residual,swap_5,another question's input in slot 5 only,18.4,4.0824,0.187682,0.092268,0.289591
+gpt2_main,residual,hold_5,x_5 repeated in every slot after 5,22.0,3.90591,0.0111832,-0.00504481,0.0317813
+gpt2_main,residual,swap_after_5,"own inputs up to slot 5, another question's after it",19.2,4.12192,0.227197,0.125529,0.337766
+gpt2_main,residual,only_5,"own input in slot 5 only, another question's elsewhere",3.2,6.09461,2.19989,1.89595,2.49713
+gpt2_main,residual,swap_6,another question's input in slot 6 only,19.2,4.12192,0.227197,0.125529,0.337766
+gpt2_main,residual,only_6,"own input in slot 6 only, another question's elsewhere",3.6,6.1299,2.23518,1.9243,2.54457
+gpt2_published,coconut,own,own slots (the normal run),35.4,4.04866,0.0,0.0,0.0
+gpt2_published,coconut,none,no slots,6.4,5.53433,1.48568,1.16953,1.79616
+gpt2_published,coconut,swap_all,another question's inputs in every slot,2.6,7.50746,3.4588,3.02963,3.9013
+gpt2_published,coconut,replay,x_1 repeated in every slot,10.2,5.47209,1.42343,1.10714,1.73191
+gpt2_published,coconut,swap_1,another question's input in slot 1 only,34.0,3.98736,-0.0613,-0.136596,0.0138921
+gpt2_published,coconut,only_1,"own input in slot 1 only, another question's elsewhere",3.6,7.46879,3.42013,2.99917,3.85326
+gpt2_published,coconut,swap_2,another question's input in slot 2 only,19.8,5.3837,1.33504,1.04563,1.63379
+gpt2_published,coconut,hold_2,x_2 repeated in every slot after 2,13.6,5.62946,1.5808,1.28794,1.88553
+gpt2_published,coconut,swap_after_2,"own inputs up to slot 2, another question's after it",7.2,6.2711,2.22244,1.87041,2.58768
+gpt2_published,coconut,only_2,"own input in slot 2 only, another question's elsewhere",5.0,6.42868,2.38002,2.00944,2.76056
+gpt2_published,coconut,swap_3,another question's input in slot 3 only,29.4,4.24634,0.197681,0.0794972,0.317942
+gpt2_published,coconut,hold_3,x_3 repeated in every slot after 3,22.0,4.74333,0.694674,0.462215,0.93017
+gpt2_published,coconut,swap_after_3,"own inputs up to slot 3, another question's after it",15.4,5.5149,1.46624,1.1629,1.78043
+gpt2_published,coconut,only_3,"own input in slot 3 only, another question's elsewhere",3.6,7.2406,3.19195,2.76846,3.62603
+gpt2_published,coconut,swap_4,another question's input in slot 4 only,22.8,4.95799,0.909328,0.662512,1.17471
+gpt2_published,coconut,hold_4,x_4 repeated in every slot after 4,30.0,4.39021,0.341549,0.185099,0.501949
+gpt2_published,coconut,swap_after_4,"own inputs up to slot 4, another question's after it",24.0,4.49113,0.442469,0.253111,0.634022
+gpt2_published,coconut,only_4,"own input in slot 4 only, another question's elsewhere",5.0,6.31391,2.26525,1.92005,2.61533
+gpt2_published,coconut,swap_5,another question's input in slot 5 only,28.8,4.24699,0.198328,0.0476892,0.35095
+gpt2_published,coconut,hold_5,x_5 repeated in every slot after 5,32.8,4.17298,0.124324,0.0311891,0.227626
+gpt2_published,coconut,swap_after_5,"own inputs up to slot 5, another question's after it",32.0,4.2619,0.213241,0.0997475,0.334407
+gpt2_published,coconut,only_5,"own input in slot 5 only, another question's elsewhere",4.0,7.16152,3.11286,2.70933,3.52962
+gpt2_published,coconut,swap_6,another question's input in slot 6 only,32.0,4.2619,0.213241,0.0997475,0.334407
+gpt2_published,coconut,only_6,"own input in slot 6 only, another question's elsewhere",6.0,6.45734,2.40868,2.05383,2.76359

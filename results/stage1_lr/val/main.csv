@@ -1,0 +1,3 @@
+arm,seeds,EM %,seed SD,per seed,vs C (pp),95% CI,wins/losses,malformed %,truncated %,new tokens,ms/example (batch 1),ms/example (batch 32),peak GB (batch 32),positions/example,train GPU-h,trainable params (M)
+Explicit CoT (warm-up),1,62.8,,62.8,37.4,"[33.0, 42.0]",195/8,0.0,0.2,40.218,,,,,1.7127108552720811,494.032768
+C Coconut,1,25.4,,25.4,,,,0.0,0.0,28.264,,,,,0.8306298927466075,494.032768
