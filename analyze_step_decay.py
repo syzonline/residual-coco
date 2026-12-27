@@ -2,6 +2,7 @@
 
     python analyze_step_decay.py --config configs/gpt2_step_decay.yaml
     python analyze_step_decay.py --config configs/gpt2_step_decay_native2.yaml --split val
+    python analyze_step_decay.py --config configs/gpt2_state_only.yaml
 
 Writes results/<config>/<split>/: report.md, every table as CSV, predictions.jsonl.gz, horizons.png and, on validation,
 late_slots.png. Runs that are not finished are listed as pending and never enter a paired comparison.
@@ -11,6 +12,7 @@ import argparse
 import csv
 import gzip
 import json
+from copy import copy
 
 import numpy as np
 
@@ -196,6 +198,49 @@ def fork_rows(cfg):
     return out, check
 
 
+CUTS = {("own", "slots"): "attention from later slots to older slots", ("own", "answer"): "attention from the answer to all but the last slot",
+        ("own", "both"): "both", ("none", "intact"): "the carry", ("none", "both"): "the carry and both"}
+
+
+def route_rows(cfg):
+    """What brings earlier results forward? EM lost at fixed weights when attention to older slots or the carry is removed."""
+    short, full = [{"removed": "nothing (EM %)"}, *({"removed": label} for label in CUTS.values())], []
+    for arm in STEP_ARMS:
+        parts = group(diagnostics(cfg, arm, "routes"), "carry", "route")
+        intact = {(r["seed"], r["id"]): r for r in parts.get(("own", "intact"), [])}
+        if intact:
+            short[0][SHORT[arm]] = f"{100 * np.mean([r['correct'] for r in intact.values()]):.1f}"
+        for row, (cut, label) in zip(short[1:], CUTS.items()):
+            if intact and (arm != C or cut[0] == "own"):  # C has no carry to remove
+                change = {key: question_interval(parts[cut], lambda r: scale * (r[key] - intact[r["seed"], r["id"]][key]))
+                          for key, scale in (("correct", 100), ("nll", 1))}
+                row[SHORT[arm]] = f"{change['correct'][0]:+.1f} {span(*change['correct'][1:])}"
+                full.append({"arm": SHORT[arm], "removed": label, "seeds": len({s for s, _ in intact}), "EM change, pp": change["correct"][0],
+                             "EM 95% CI": span(*change["correct"][1:]), "NLL change": change["nll"][0], "NLL 95% CI": span(*change["nll"][1:], 2)})
+    return short if full else [], full
+
+
+def readout_rows(cfg, K, top=5):
+    """How often the result of a written step is among the `top` most likely next tokens at one of the first slots, or at any slot."""
+    rows = {arm: [r for r in diagnostics(cfg, arm, "readout") if r["rank"] and r["step"] <= 4] for arm in STEP_ARMS}
+    base, out = {(r["seed"], r["id"], r["step"]): r for r in rows[C]}, []
+    hit = lambda r, slots, key="rank": 100.0 * (min(r[key][:slots]) < top)
+    for step, arm in ((step, arm) for step in range(1, 5) for arm in STEP_ARMS):
+        part = [r for r in rows[arm] if r["step"] == step]
+        if not part:
+            continue
+        row = {"result of step": step, "arm": SHORT[arm], "seeds": len({r["seed"] for r in part}), "questions": len({r["id"] for r in part})}
+        row |= {f"by slot {k} %": float(np.mean([hit(r, k) for r in part])) for k in (2, K)}
+        chance = [hit(r, K, "other") for r in part if r["other"]]
+        row["by chance %"] = float(np.mean(chance)) if chance else None
+        paired = [r for r in part if (r["seed"], r["id"], r["step"]) in base]
+        for k in (2, K) if arm != C and paired else ():
+            mean, low, high = question_interval(paired, lambda r: hit(r, k) - hit(base[r["seed"], r["id"], r["step"]], k))
+            row[f"by slot {k}, against C"] = f"{mean:+.1f} {span(low, high)}"
+        out.append(row)
+    return out
+
+
 METRICS = {"alpha": "alpha", "rms_s": "RMS s", "rms_b": "RMS b", "rms_delta": "RMS D", "r_b": "r, update / carry", "q_b": "q, its orthogonal part",
            "cos_b": "cos(D, b)", "read_turn_deg": "turn of input, deg"}
 
@@ -294,6 +339,19 @@ def native_rows(runs):
         out.append({"models": name, "C": mean_em(source, C, cond), "R": mean_em(source, R, cond)}
                    | ({"R − C, pp": found["EM, pp"], "95% CI": found["95% CI"], "per seed": found["per seed"]} if found else {"95% CI": "pending"}))
     return out
+
+
+def visibility_rows(runs):
+    """R − C with older slots hidden next to R − C with every slot visible, for the same seeds, and the difference of the two."""
+    both, main = copy(runs), Runs(load_config(ROOT / "configs" / "gpt2_step_decay.yaml") | {"seeds": runs.cfg["seeds"]}, runs.split)
+    both.rows = runs.rows | {(f"{arm}, visible", seed, cond): rows for (arm, seed, cond), rows in main.rows.items()}
+    hidden, visible = ([(1, f"{R}{tail}", "core"), (-1, f"{C}{tail}", "core")] for tail in ("", ", visible"))
+    out = []
+    for label, tail, terms in (("only the newest", "", hidden), ("all of them", ", visible", visible)):
+        ems = {SHORT[arm]: mean_em(both, f"{arm}{tail}", "core") for arm in (C, R)}
+        out.append({"slots that later slots and the answer see": label} | ems | (difference(both, terms) or {"95% CI": "pending"}))
+    change = difference(both, hidden + [(-w, arm, cond) for w, arm, cond in visible]) or {"95% CI": "pending"}
+    return out + [{"slots that later slots and the answer see": "first row minus second"} | {k: v for k, v in change.items() if "right" not in k}]
 
 
 # ------------------------------------------------------------------------------------------------------- output
@@ -397,7 +455,7 @@ def late_figure(runs, K, path):
 
 
 def write_report(cfg, split):
-    runs, K = Runs(cfg, split), trained_budget(cfg, C)
+    runs, K, hidden = Runs(cfg, split), trained_budget(cfg, C), cfg["visible_slots"] == "newest"
     if not any(arm != "warmup" for arm, *_ in runs.rows):
         print(f"no {split} predictions under {RUNS / cfg['name']}")
         return
@@ -405,7 +463,8 @@ def write_report(cfg, split):
     out.mkdir(parents=True, exist_ok=True)
     steps = {r["id"]: len(r["steps"]) for r in read_rows(RECORDS / cfg["dataset"] / f"{split}.jsonl")}
     sections = [f"# {cfg['name']} on {split}\n", f"{cfg['model']}, all {cfg['train_subset'] or 'training'} rows, {K} trained slots, seeds "
-                f"{cfg['seeds']}, step_decay_gamma {cfg['step_decay_gamma']}. Generated by `analyze_step_decay.py` from saved rows.\n"]
+                f"{cfg['seeds']}, step_decay_gamma {cfg['step_decay_gamma']}, slots visible to later slots and the answer: {cfg['visible_slots']}. "
+                "Generated by `analyze_step_decay.py` from saved rows.\n"]
 
     def add(name, title, rows, note="", full=None):
         if rows:
@@ -420,6 +479,9 @@ def write_report(cfg, split):
     add("comparisons", "Paired differences", comparison_rows(runs), ("The first row is the primary endpoint of the study. " if split == "test" else
         "Validation only: the primary endpoint is the first row on the test set. ") + "Question means over the matched seeds, 10,000 resamples of "
         "source questions. The interval is conditional on these trained models, and the seed SD shows their spread. An interval that covers zero does not show equality.")
+    if hidden:
+        add("visibility", "Older slots hidden or visible", visibility_rows(runs), "Same seeds, rows, updates, GPU and precision. If the carry matters as a "
+            "memory, R − C must be higher when it is the only one.")
     if K > 2:
         add("late_slots", "Do the later slots help?", late_rows(runs, K), f"G_late is EM at {K} slots minus EM at 2. H_2 is EM at {K} slots minus EM "
             f"when slots 3 to {K} repeat the input of slot 2. No model here was trained to stop at 2 slots, and stopping early moves the end marker.")
@@ -428,7 +490,8 @@ def write_report(cfg, split):
     add("horizons", "Exact match by slots used (%)", horizon_rows(runs, K), f"Budgets above {K} are extrapolation.")
     matrix, costs = replacement_rows(runs, K)
     add("replaced_slots", "Exact match with slot inputs replaced (%)", matrix, "`other` is the input computed for another question. The paired "
-        "cost of each replacement, with intervals, is in replaced_slots.csv.", costs)
+        "cost of each replacement, with intervals, is in replaced_slots.csv." + (f" Older slots are hidden here, so replacing the input of slots 1 to {K - 1} "
+        "must change nothing." if hidden else ""), costs)
     if split == "val":
         add("cross_rule", "Trained rule by inference rule (EM %)", cross_rows(runs), "Fixed weights within a row. A swapped rule is a distribution "
             "shift, so this does not show what training with a rule gains.")
@@ -436,10 +499,16 @@ def write_report(cfg, split):
         add("forks", "One changed coefficient, later slots recomputed", forks, "Difference to the native coefficient at the same transition, on the "
             "fixed validation subset. Prompt, weights, earlier slots and slot count are shared." + (f" Check: over {check['rollouts']} rollouts the native "
             f"branch repeats the uninterrupted one with a largest NLL gap of {check['largest NLL gap']:.1e} and {check['answers that differ']} different answers." if check else ""))
+        short, full = route_rows(cfg)
+        add("routes", "What the answer depends on: attention to older slots, or the carry", short, "Change in EM on the fixed validation subset, in "
+            "points. Fixed weights that were trained with every slot visible, so each cut is also a distribution shift. NLL is in routes.csv.", full)
+        add("readout", "When the result of each step becomes readable", readout_rows(cfg, K), "Share of questions where the first token of the result is among "
+            "the five most likely next tokens at some slot up to the named one. By chance is the same for the result of another question.")
         short, full = mechanism_rows(cfg, K)
         add("mechanism", "Scale and motion of each transition (medians)", short, "Effective carry b = (1 − alpha)(x + p) + alpha s, so that the next state "
             "is b + D. For C this includes the position embedding p, unlike `q` in the older reports. Quartiles are in mechanism.csv.", full)
-        add("stage_slots", "Slot dependence during the curriculum (nats per question)", stage_rows(cfg), "Loss of the text that the stage still writes out.")
+        if not hidden:
+            add("stage_slots", "Slot dependence during the curriculum (nats per question)", stage_rows(cfg), "Loss of the text that the stage still writes out.")
     add("reference_steps", "By number of reference steps (exploratory)", step_rows(runs, np.array([steps[i] for i in sorted(steps)])),
         "The number of written steps is not a measure of the reasoning a question needs.")
     if cfg["name"] == "gpt2_step_decay_native2":

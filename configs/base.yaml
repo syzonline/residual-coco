@@ -10,6 +10,7 @@ weight_decay: 0.01
 warmup_frac: 0.05            # per stage
 lr_decay: cosine             # after the warm-up: cosine (to zero within each stage) | none
 slot_input: norm             # norm: slots receive N(s) as is | token: N(s) rescaled to token-embedding RMS
+visible_slots: all           # which slots later slots and the answer attend to: all | newest (only the state remembers older ones)
 grad_clip: 1.0
 
 seeds: [17, 29, 43]

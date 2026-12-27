@@ -5,6 +5,8 @@
 Probes
     trace       per-slot scale, direction and motion, paired with answer NLL after stopping at each budget
     fork        set the coefficient of one transition to 0 or 1, then let the model recompute every later slot
+    routes      hide older slots from later slots, from the answer or from both, with and without the carry
+    readout     rank of every written step's result among the next-token predictions at each slot
     transition  replace the carry once, at transition 3 of 6, from one shared state and history
     gradient    answer-NLL gradients at every slot with and without the explicit skip, and local VJPs
     schedule    median length ratio per step on training examples, for the fixed_magnitude arm
@@ -16,6 +18,7 @@ With --missing, probes whose files are already complete are skipped.
 import argparse
 import json
 import random
+import re
 import sys
 
 import torch
@@ -24,10 +27,11 @@ from checkpoints import DEVICE, autocast, load_trained, rule_for
 from config import arm_stages, covers, is_pruned, load_config, run_dir, trained_budget, write_rows
 from data import SUBSET_SEED, collate, encode, load_records
 from evaluate import answer_nll, decode_rows, derangement, length_sorted, replaced_inputs
-from rollout import RULES, effective_carry, length_ratio, next_state, step_alpha
+from rollout import RULES, effective_carry, hide, length_ratio, next_state, step_alpha
 
 BRANCHES = ("coconut", "magnitude", "direction", "residual")
 FORKS = (1, 3, 5)  # transitions replaced by the fork probe
+ROUTES = {"intact": (True, True), "slots": (False, True), "answer": (True, False), "both": (False, False)}  # who may see older slots
 
 
 def degrees(u, v):
@@ -151,6 +155,58 @@ def live_forks(model, tok, records, batch, cfg, rule, K):
     return out
 
 
+@torch.no_grad()
+def cut_routes(model, tok, records, batch, cfg, rule, K):
+    """What brings earlier results forward: attention to older slots, or the carry? Fixed weights, one or both removed.
+
+    `slots` hides older slots from later ones, `answer` hides all but the last slot from the answer. Every slot reads its own
+    recomputed state, and the question stays visible.
+    """
+    if model.newest_only:
+        raise ValueError("this model never sees older slots, so there is no route to cut")
+    trunk, P, out = model.start(batch["prompt_ids"], batch["prompt_mask"]), batch["prompt_mask"].shape[1], [[] for _ in records]
+    for carry, used in {"own": rule, "none": RULES["coconut"]}.items():
+        for route, (slots_see, answer_sees) in ROUTES.items():
+            st = trunk.fork()
+            while True:
+                visible = st.mask
+                st.mask = visible if slots_see else hide(visible, P)
+                model.consume(st, used)
+                st.mask = torch.cat([visible, st.mask[:, -1:]], dim=1)
+                if st.t == K:
+                    break
+                model.advance(st, used)
+            st.mask = st.mask if answer_sees else hide(st.mask, P, P + K - 1)
+            nll = answer_nll(model, st.fork(), batch).tolist()
+            for i, row in enumerate(decode_rows(model, tok, st, records, cfg["max_new_tokens"]["answer"])):
+                out[i].append(row | {"carry": carry, "route": route, "K": K, "nll": nll[i]})
+    return out
+
+
+@torch.no_grad()
+def step_readout(model, tok, records, donors, batch, rule, K):
+    """Rank of the first token of each step's result at the output of every slot, 0 being the most likely token.
+
+    `other` is the same for the result that another question has at this step, which shows how often a number fits by chance.
+    """
+    trace = model.rollout(batch["prompt_ids"], batch["prompt_mask"], K, rule, record=True).trace
+    logits = model.backbone.lm_head(model.backbone.norm(torch.stack([z for _, _, z in trace], dim=1)))  # (B, K, V)
+
+    def ranks(scores, step):
+        value = re.search(r"=\s*([^<>=]+?)\s*>*$", step)
+        if value is None:
+            return None
+        first = [tok(text, add_special_tokens=False)["input_ids"][0] for text in (value[1], " " + value[1])]
+        return (scores > scores[:, first].amax(-1, keepdim=True)).sum(-1).tolist()
+
+    out = [[] for _ in records]
+    for row, record, donor, scores in zip(out, records, donors, logits):
+        for number, step in enumerate(record["steps"], start=1):
+            other = ranks(scores, donor["steps"][number - 1]) if number <= len(donor["steps"]) else None
+            row.append({"id": record["id"], "source_id": record["source_id"], "step": number, "rank": ranks(scores, step), "other": other})
+    return out
+
+
 def answer_gradients(model, batch, rule, K):
     """Per-example gradient norms of the answer NLL at every s_t and x_t, through intact KV."""
     with torch.no_grad():
@@ -256,7 +312,9 @@ def missing_probes(cfg, arm, seed, probes):
     """Files of these probes that are absent or incomplete."""
     folder, missing = run_dir(cfg, arm, seed) / "diagnostics", []
     states, gradients = ([r["id"] for r in part] for part in probe_records(cfg))
-    for name, ids in (("trace", states), ("fork", states), ("transition", states), ("gradient", gradients)):
+    with_steps = [r["id"] for r in probe_records(cfg)[0] if r["steps"]]
+    for name, ids in (("trace", states), ("fork", states), ("routes", states), ("readout", with_steps), ("transition", states),
+                      ("gradient", gradients)):
         if name in probes and not covers(folder / f"{name}.jsonl", ids):
             missing.append(f"{name}.jsonl")
     if "slots" in probes and not covers(folder / "slots.jsonl", [r["id"] for r in load_records(cfg["dataset"], "val")]):
@@ -273,7 +331,7 @@ def main():
     parser.add_argument("--config", required=True)
     parser.add_argument("--arm", required=True, choices=list(RULES))
     parser.add_argument("--seed", type=int, required=True)
-    probes = ["trace", "fork", "transition", "gradient", "schedule", "slots"]
+    probes = ["trace", "fork", "routes", "readout", "transition", "gradient", "schedule", "slots"]
     parser.add_argument("--probe", nargs="+", required=True, choices=probes)
     parser.add_argument("--missing", action="store_true", help="skip probes that are already complete")
     args = parser.parse_args()
@@ -315,6 +373,21 @@ def main():
             with autocast(cfg):
                 rows += [row for example in live_forks(model, tok, chunk, batch, cfg, rule, K) for row in example]
         write_rows(folder / "fork.jsonl", rows, **tags)
+
+    if "routes" in args.probe:
+        rows = []
+        for chunk, batch in batched(probe_set, 64):
+            with autocast(cfg):
+                rows += [row for example in cut_routes(model, tok, chunk, batch, cfg, rule, K) for row in example]
+        write_rows(folder / "routes.jsonl", rows, **tags)
+
+    if "readout" in args.probe:
+        rows, donor = [], dict(zip((r["id"] for r in probe_set), (probe_set[i] for i in derangement(encode(probe_set, tok)))))
+        for chunk, batch in batched(probe_set, 64):
+            with autocast(cfg):
+                found = step_readout(model, tok, chunk, [donor[r["id"]] for r in chunk], batch, rule, K)
+            rows += [row for example in found for row in example]
+        write_rows(folder / "readout.jsonl", rows, **tags)
 
     if "transition" in args.probe:
         rows = []

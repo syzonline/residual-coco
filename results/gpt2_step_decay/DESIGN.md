@@ -1,8 +1,8 @@
 # Step decay on GPT-2: design note
 
 Written on 2026-12-26, before any arm of this study was trained. The split between two servers was added when the second one became available, also
-before any arm was trained. Only the choice to train the seed-43 pair of the two-slot study on the 4090 came later, a few minutes after the first runs had
-started and before any of them had a result. The full specification is
+before any arm was trained. On 2026-12-27, before it started, the seed-43 pair of the two-slot study was moved from the 4090 to the second server, where the
+other seeds of that study run. The full specification is
 [01-Residual-Coconut-Step-Decay.md](../../01-Residual-Coconut-Step-Decay.md). Base revision: `965f453d017ae6e7c5e6fe09364a3b3dfce8ecb1`, the
 one the brief was written against, so nothing had to be reconciled.
 
@@ -81,9 +81,8 @@ recurrent model, with a constant decay per step and no stored slot per iteration
   second, against 425 without MPS and 263 for two runs. Training hours are therefore only comparable between equally loaded runs. Inference is timed
   without MPS and with nothing else running.
 - **Two servers, split by study and seed, never by arm.** All 18 main runs use one RTX 4090 in BF16, so hardware cannot explain any primary or secondary
-  difference. The native two-slot study uses FP32 for every run, because seeds 17 and 29 run on a Tesla V100S, which has no BF16 hardware. Seed 43 follows on the
-  4090, since the V100S has a quarter of its speed. Both arms of a seed always share a GPU. Setting this study next to truncated six-slot models also crosses
-  precision and partly hardware, so that comparison is descriptive.
+  difference. All runs of the native two-slot study use a Tesla V100S in FP32, because it has no BF16 hardware. Both arms of a seed always share a GPU.
+  Setting this study next to truncated six-slot models also crosses hardware and precision, so that comparison is descriptive.
 - **Size of the hardware effect.** The shared starting model of seed 17 gets the same verdict on 497 of 500 validation questions on the V100S in FP32 as on the
   4090 in BF16 (exact match 30.0 against 29.8).
 - **Extra checkpoints.** The weights after stages 1 to 3 and of the epoch that was not selected are kept on the second server. They are not used for selection.

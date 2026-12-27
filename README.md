@@ -32,13 +32,16 @@ python -m pytest -q tests                                            # CPU only,
 GPUS=0 SEEDS="17" bash scripts/run_step_decay.sh pilot               # six arms, validation only
 GPUS=0 SEEDS="17 29 43" bash scripts/run_step_decay.sh confirm       # every seed, then the test set
 GPUS=0 SEEDS="17 29 43" bash scripts/run_step_decay.sh native2       # C and R trained with two slots throughout
+GPUS=0 SEEDS="17 29" bash scripts/run_step_decay.sh state            # C and R trained with older slots hidden, see below
 bash scripts/run_step_decay.sh report                                # tables and figures from saved rows, no training
 ```
 
 - `GPUS=0,0,0,0` runs four jobs side by side on one 48 GB card, which trains 1.6 times as fast as two.
 - Rerun the same command after an interruption. Finished runs, predictions and probes are skipped, and a run resumes after its last finished stage.
 - A finished run is reused only if its settings match the config. After changing a setting, copy the config under a new name.
-- Reports go to `results/gpt2_step_decay/<split>/report.md` and `results/gpt2_step_decay_native2/<split>/report.md`.
+- Reports go to `results/<config>/<split>/report.md`, for `gpt2_step_decay`, `gpt2_step_decay_native2` and `gpt2_state_only`.
+- `state` asks whether the carry helps when it is the only memory. With `visible_slots: newest`, a slot attends to the question and itself, and the answer
+  to the question and the last slot. Predictions: [DESIGN.md](results/gpt2_state_only/DESIGN.md).
 
 ### Two servers
 
@@ -46,8 +49,8 @@ The work is split by study and seed, never by arm, so that the two models of eve
 
 | Server | GPU | Runs | Stores |
 |---|---|---|---|
-| 1 | RTX 4090, 48 GB | `confirm`: the 18 main runs, four side by side, BF16. Then the `native2` pair of seed 43, FP32 | every finished run |
-| 2 | Tesla V100S, 32 GB | the `native2` pairs of seeds 17 and 29, FP32 | every finished run and all extra checkpoints |
+| 1 | RTX 4090, 48 GB | `confirm`: the 18 main runs, four side by side, BF16. Then the four `state` runs | every finished run |
+| 2 | Tesla V100S, 32 GB | `native2`: three pairs, FP32 | every finished run and all extra checkpoints |
 
 ```bash
 export RC_KEEP_CHECKPOINTS=1     # both servers: keep the weights after stages 1 to 3 and of the epoch not selected, in <run>/extra/
@@ -55,14 +58,14 @@ export RC_KEEP_CHECKPOINTS=1     # both servers: keep the weights after stages 1
 # Server 1. The MPS daemon is optional and lets the kernels of the four runs overlap (16% faster).
 export CUDA_MPS_PIPE_DIRECTORY=/tmp/rc_mps/pipe CUDA_MPS_LOG_DIRECTORY=/tmp/rc_mps/log
 mkdir -p $CUDA_MPS_PIPE_DIRECTORY $CUDA_MPS_LOG_DIRECTORY && nvidia-cuda-mps-control -d
-GPUS=0,0,0,0 bash scripts/run_step_decay.sh confirm
+GPUS=0,0,0,0 bash scripts/run_step_decay.sh confirm && GPUS=0,0,0,0 bash scripts/run_step_decay.sh state
 
 # Server 1, in a second terminal: share finished runs both ways and move the extra checkpoints to server 2.
 export RSYNC_RSH="ssh -i /root/.ssh/residual_coco_sync -p <port of server 2>"
-EVERY=300 STORE=root@<server 2>:workspace/runs bash scripts/share_runs.sh gpt2_warmup gpt2_step_decay gpt2_step_decay_native2
+EVERY=300 STORE=root@<server 2>:workspace/runs bash scripts/share_runs.sh gpt2_warmup gpt2_step_decay gpt2_step_decay_native2 gpt2_state_only
 
 # Server 2, once the warm-ups have arrived. It uses the same two MPS lines, which make it 19% faster.
-GPUS=0,0 SEEDS="17 29" bash scripts/run_step_decay.sh native2
+GPUS=0,0 bash scripts/run_step_decay.sh native2
 ```
 
 Both servers end up with every finished run, so either one can build the reports. On server 2 the sharing key may only run `rsync` inside the project

@@ -28,7 +28,8 @@ def build_model(cfg, arm, seed):
     backbone = load_backbone(path, tok)
     torch.manual_seed(seed)
     slot_rms = {"norm": None, "token": backbone.token_rms}[cfg["slot_input"]]
-    return LatentReasoner(backbone, gated=arm == "agclr", slot_rms=slot_rms).to(DEVICE), tok
+    newest_only = {"all": False, "newest": True}[cfg["visible_slots"]]
+    return LatentReasoner(backbone, gated=arm == "agclr", slot_rms=slot_rms, newest_only=newest_only).to(DEVICE), tok
 
 
 def save_weights(model, path):
@@ -70,12 +71,12 @@ def rule_for(cfg, arm, seed):
 
 def training_settings(cfg, arm):
     """Every setting that decides what a run learns. The micro-batch only changes rounding, so it is left out."""
-    cfg = {"lr_decay": "cosine", "slot_input": "norm"} | cfg  # runs older than these two options
+    cfg = {"lr_decay": "cosine", "slot_input": "norm", "visible_slots": "all"} | cfg  # runs older than these options
     names = ["model", "tuning", "precision", "batch_size", "weight_decay", "warmup_frac", "lr_decay", "grad_clip"]
     out = {k: cfg[k] for k in [*names, "dataset", "train_subset"]}
     out |= {"lr": cfg["lr"][cfg["tuning"]], "curriculum": arm_stages(cfg, arm)}
     if arm != "warmup":
-        out |= {"slot_input": cfg["slot_input"], "warmup_from": cfg.get("warmup_from") or cfg["name"]}
+        out |= {k: cfg[k] for k in ("slot_input", "visible_slots")} | {"warmup_from": cfg.get("warmup_from") or cfg["name"]}
     if arm == "residual_step_decay":
         out["step_decay_gamma"] = cfg.get("step_decay_gamma")
     return out

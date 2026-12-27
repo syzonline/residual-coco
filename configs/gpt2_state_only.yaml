@@ -1,0 +1,9 @@
+# Is the carry useful when it is the only memory? C and R of gpt2_step_decay, trained with older slots hidden: each slot attends to
+# the question and itself, and the answer to the question and the last slot. Everything else is unchanged.
+# Predictions: results/gpt2_state_only/DESIGN.md. Run with scripts/run_step_decay.sh state.
+inherit: gpt2_step_decay.yaml
+visible_slots: newest
+seeds: [17, 29]
+
+arms: [coconut, residual]
+primary: [residual, coconut]

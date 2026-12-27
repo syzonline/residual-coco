@@ -157,11 +157,19 @@ class State:
         return replace(self, cache=fork_cache(self.cache), trace=list(self.trace))
 
 
+def hide(mask, first, last=None):
+    """A copy of an attention mask in which the columns first..last-1 cannot be attended to."""
+    mask = mask.clone()
+    mask[:, first:last] = 0
+    return mask
+
+
 class LatentReasoner(nn.Module):
-    def __init__(self, backbone, gated=False, slot_rms=None):
+    def __init__(self, backbone, gated=False, slot_rms=None, newest_only=False):
         super().__init__()
         self.backbone = backbone
         self.slot_rms = slot_rms  # None: slots receive N(s) as is. A number: rescaled to this RMS, for every arm
+        self.newest_only = newest_only  # True: older slots are hidden from later slots and from the answer
         self.gate = ConceptGate(backbone.core.config.hidden_size) if gated else None
 
     def _append(self, st, inputs, mask):
@@ -197,6 +205,8 @@ class LatentReasoner(nn.Module):
     def consume(self, st, rule, forced=None, record=False):
         """Run slot st.t so that its KV is visible to every later position."""
         x = self.read(st, rule) if forced is None else forced
+        if self.newest_only and st.t > 1:  # hide the previous slot for good, so that only the state remembers it
+            st.mask = hide(st.mask, st.mask.shape[1] - 1)
         z, _ = self._append(st, x[:, None], torch.ones_like(st.mask[:, :1]))
         st.x, st.z = x, z[:, 0]
         if record:

@@ -16,7 +16,9 @@ import diagnostics
 import evaluate
 import rollout
 import train
+from checkpoints import load_trained
 from config import RECORDS, RESULTS, ROOT, WORKSPACE, load_config, read_rows, run_dir
+from data import encode, load_records
 from rollout import RULES, effective_carry, next_state
 from test_checks import ITEMS, batch_of, gpt2, model, suffix_logits  # noqa: F401, the first two and last are helpers
 
@@ -78,32 +80,40 @@ def test_rules_agree_until_the_third_input(gpt2):
         assert not torch.allclose(inputs[first][2], inputs[second][2], atol=1e-3)
 
 
-def recompute(net, item, K, arm):
-    """Reference without cache or padding: run the whole prefix again for every slot and update the state by hand."""
+def recompute(net, item, K, arm, newest):
+    """Reference without cache or padding: run the whole prefix again for every slot and update the state by hand.
+
+    With `newest`, older slots are left out of the sequence instead of being masked. Later positions keep their numbers.
+    """
     batch, backbone = batch_of([item]), net.backbone
+    prompt, suffix = (backbone.embed(batch[name]) for name in ("prompt_ids", "suffix_ids"))
+    P, slots = prompt.shape[1], []
 
-    def z_and_h(e):
-        return backbone.run(e, None, torch.ones(1, e.shape[1], dtype=torch.long), torch.arange(e.shape[1])[None])[:2]
+    def z_and_h(*tail):  # (first position, vectors) pairs that follow the prompt
+        e = torch.cat([prompt, *(v for _, v in tail)], dim=1)
+        positions = torch.cat([torch.arange(P), *(torch.arange(at, at + v.shape[1]) for at, v in tail)])
+        return backbone.run(e, None, torch.ones(1, e.shape[1], dtype=torch.long), positions[None])[:2]
 
-    e = backbone.embed(batch["prompt_ids"])
-    s = z_and_h(e)[0][:, -1]
+    s = z_and_h()[0][:, -1]
     for t in range(1, K + 1):
-        x, p = backbone.final_norm(s), backbone.core.wpe.weight[e.shape[1]] if hasattr(backbone.core, "wpe") else 0.0
-        e = torch.cat([e, x[:, None]], dim=1)
+        x, p = backbone.final_norm(s), backbone.core.wpe.weight[P + t - 1] if hasattr(backbone.core, "wpe") else 0.0
+        slots = ([] if newest else slots) + [(P + t - 1, x[:, None])]
         if t < K:
-            s = by_hand(arm, t, s, x, z_and_h(e)[0][:, -1], p)
-    h = z_and_h(torch.cat([e, backbone.embed(batch["suffix_ids"])], dim=1))[1][:, -batch["suffix_ids"].shape[1] :]
+            s = by_hand(arm, t, s, x, z_and_h(*slots)[0][:, -1], p)
+    h = z_and_h(*slots, (P + K, suffix))[1][:, -suffix.shape[1] :]
     logits = backbone.lm_head(h)[0]
     return logits, torch.nn.functional.cross_entropy(logits[:-1], batch["suffix_ids"][0, 1:], reduction="sum")
 
 
+@pytest.mark.parametrize("newest", [False, True])  # older slots visible, or hidden from later slots and from the answer
 @pytest.mark.parametrize("kind", ["gpt2", "model"])  # with and without an added position embedding
-def test_cached_padded_batch_matches_independent_recomputation(kind, request):
+def test_cached_padded_batch_matches_independent_recomputation(kind, newest, request):
     net, batch = request.getfixturevalue(kind), batch_of(ITEMS)
+    net.newest_only = newest
     early = net.backbone.core.h[0].attn.c_attn.weight if kind == "gpt2" else net.backbone.core.layers[0].self_attn.q_proj.weight
     for arm in ALPHAS:
         cached = suffix_logits(net, net.rollout(batch["prompt_ids"], batch["prompt_mask"], 4, RULES[arm]), batch)
-        references = [recompute(net, item, 4, arm) for item in ITEMS]
+        references = [recompute(net, item, 4, arm, newest) for item in ITEMS]
         for row, (logits, _) in enumerate(references):
             assert_close(cached[row, : len(logits)], logits, atol=1e-4, rtol=1e-4, msg=arm)
         loss, expected = net(batch, 4, RULES[arm]), sum(loss for _, loss in references)
@@ -211,6 +221,9 @@ def test_train_resume_evaluate_fork_and_report(tiny_config, monkeypatch, capsys)
     for module, extra in ((train, ()), (evaluate, ("--split", "val", "--suite", "core"))):
         with pytest.raises(SystemExit, match="step_decay_gamma"):
             run(module, "--arm", arm, *extra)
+    tiny_config.write_text(text.replace("visible_slots: all", "visible_slots: newest"))
+    with pytest.raises(SystemExit, match="visible_slots"):
+        run(train, "--arm", arm)
     tiny_config.write_text(text)
 
     suites = ("--split", "val", "--suite", "core", "horizon", "controls", "per_slot", "step_cross")
@@ -221,7 +234,7 @@ def test_train_resume_evaluate_fork_and_report(tiny_config, monkeypatch, capsys)
     assert {"swap_2", "swap_4", "swap_6", "hold_2", "K12", "rule_coconut", "rule_residual", "rule_residual_first"} <= set(scores)
     assert all(r["donor_id"] != r["id"] for r in scores["swap_4"])
 
-    run(diagnostics, "--arm", arm, "--probe", "trace", "fork")
+    run(diagnostics, "--arm", arm, "--probe", "trace", "fork", "routes", "readout")
     forks = {(r["id"], r["at"], r["branch"]): r for r in read_rows(folder / "diagnostics" / "fork.jsonl")}
     assert {(at, branch) for _, at, branch in forks} == {(at, branch) for at in (1, 3, 5) for branch in ("native", "0", "1")}
     for (key, at, branch), r in forks.items():
@@ -232,6 +245,21 @@ def test_train_resume_evaluate_fork_and_report(tiny_config, monkeypatch, capsys)
     trace = [r for r in read_rows(folder / "diagnostics" / "trace.jsonl") if r["t"] in (1, 2, 3)]
     assert all(r["alpha"] == ALPHAS[arm][r["t"] - 1] and r["r_b"] >= r["q_b"] > 0 for r in trace)
 
+    # Cutting nothing is the plain run, and cutting both routes is what a model with hidden slots does.
+    cfg, records = load_config(tiny_config), load_records("gsm_aug", "val")
+    routes = {(r["carry"], r["route"], r["id"]): r["nll"] for r in read_rows(folder / "diagnostics" / "routes.jsonl")}
+    own = {cut: {i: v for (carry, route, i), v in routes.items() if (carry, route) == ("own", cut)} for cut in diagnostics.ROUTES}
+    hidden, tok = load_trained(cfg, arm, 17)
+    hidden.newest_only = True
+    alone = evaluate.run_condition(hidden, tok, records, encode(records, tok), cfg, RULES[arm], 6)
+    for rows, cut in ((scores["core"], "intact"), (alone, "both")):
+        nll = {r["id"]: r["nll"] for r in rows}
+        assert len(own[cut]) == 5 and all(v == pytest.approx(nll[i], abs=1e-4) for i, v in own[cut].items())
+    assert all(any(abs(v - own["intact"][i]) > 1e-4 for i, v in own[cut].items()) for cut in ("slots", "answer", "both"))
+    said = read_rows(folder / "diagnostics" / "readout.jsonl")
+    steps = {r["id"]: len(r["steps"]) for r in records}
+    assert len(said) == sum(steps[i] for i in own["intact"]) and all(len(r["rank"]) == 6 and min(r["rank"]) >= 0 for r in said)
+
     # The report names every requested arm, finished or not.
     run(analyze_step_decay, "--split", "val", seed=())
     out = RESULTS / "tiny" / "val"
@@ -241,6 +269,7 @@ def test_train_resume_evaluate_fork_and_report(tiny_config, monkeypatch, capsys)
     assert table["StepDecay"]["seeds"] == "1" and table["C"]["seeds"] == "0" and table["C"]["EM %"] == ""
     report = (out / "report.md").read_text()
     assert "| C | pending |" in report and "| primary | StepDecay − C | 0 |" in report
+    assert "| the carry |" in report and "| result of step |" in report
     with gzip.open(out / "predictions.jsonl.gz", "rt") as f:
         rows = [json.loads(line) for line in f]
     swapped = next(r for r in rows if r["intervention"] == "swap_4")
