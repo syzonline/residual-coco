@@ -209,6 +209,7 @@ def measure_cost(model, tok, items, cfg, rule, K, cot, batch_size, n_batches=16,
             new_tokens += int((eos.cumsum(1) - eos == 0).sum())  # up to and including the first EOS
             count += batch_size
     return {
+        "device": torch.cuda.get_device_name() if DEVICE == "cuda" else "cpu",
         "batch_size": batch_size,
         "ms_per_example": 1000 * sum(seconds) / count,
         "peak_memory_gb": torch.cuda.max_memory_allocated() / 1e9 if DEVICE == "cuda" else None,

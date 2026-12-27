@@ -1,6 +1,7 @@
 # Step decay on GPT-2: design note
 
-Written on 2026-12-26, before any run of this study finished. The full specification is
+Written on 2026-12-26, before any arm of this study was trained. The choice of hardware was added when a second server became available, also before
+any arm was trained. The full specification is
 [01-Residual-Coconut-Step-Decay.md](../../01-Residual-Coconut-Step-Decay.md). Base revision: `965f453d017ae6e7c5e6fe09364a3b3dfce8ecb1`, the
 one the brief was written against, so nothing had to be reconciled.
 
@@ -75,6 +76,11 @@ recurrent model, with a constant decay per step and no stored slot per iteration
 
 - **C and R are trained again** next to the new arms, so that all six share code, data order and hardware conditions. The archived pair is reported separately.
 - **Warm-ups.** Seed 17 reuses the archived one. Seeds 29 and 43 are trained with the same config.
-- **Side by side.** Four runs share the GPU at the brief's micro-batch of 32. Together they train 425 examples per second, against 263 for two. Training hours
-  are therefore only comparable between equally loaded runs. Inference is timed with nothing else running.
+- **Side by side.** Four runs share the GPU at the brief's micro-batch of 32, with NVIDIA MPS so that their kernels overlap. Together they train 494 examples per
+  second, against 425 without MPS and 263 for two runs. Training hours are therefore only comparable between equally loaded runs. Inference is timed
+  without MPS and with nothing else running.
+- **Two servers, split by study and never by arm.** All 18 main runs use one RTX 4090 in BF16, so hardware cannot explain any primary or secondary difference.
+  The native two-slot pair runs on a Tesla V100S. That GPU has no BF16 hardware and trains 1.4 times as fast in FP32 as with emulated BF16, so both of its arms
+  use FP32. Setting that pair next to truncated six-slot models also crosses hardware and precision, so that comparison is descriptive.
+- **Extra checkpoints.** The weights after stages 1 to 3 and of the epoch that was not selected are kept on the second server. They are not used for selection.
 - **Slot losses** are saved per question after stage 2 as well as stage 3. It costs seconds, and stage 1 has too few slots for either control.

@@ -1,6 +1,7 @@
 # The same rows, removal schedule and updates as gpt2_step_decay with two slots in every stage. With a single transition
 # residual_first and residual_step_decay are the same function as residual, so only C and R are trained.
 inherit: gpt2_step_decay.yaml
+precision: fp32              # both arms run on a Tesla V100S, which has no BF16 hardware
 stages:
   - {remove: 1, latents: 2, epochs: 1}
   - {remove: 2, latents: 2, epochs: 1}

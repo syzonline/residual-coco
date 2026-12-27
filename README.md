@@ -40,12 +40,41 @@ bash scripts/run_step_decay.sh report                                # tables an
 - A finished run is reused only if its settings match the config. After changing a setting, copy the config under a new name.
 - Reports go to `results/gpt2_step_decay/<split>/report.md` and `results/gpt2_step_decay_native2/<split>/report.md`.
 
+### Two servers
+
+The work is split by study, never by arm, so that every comparison stays on one GPU model.
+
+| Server | GPU | Runs | Stores |
+|---|---|---|---|
+| 1 | RTX 4090, 48 GB | `confirm`: the 18 main runs, four side by side, BF16 | every finished run |
+| 2 | Tesla V100S, 32 GB | `native2`: the 6 two-slot runs, FP32 | every finished run and all extra checkpoints |
+
+```bash
+export RC_KEEP_CHECKPOINTS=1     # both servers: keep the weights after stages 1 to 3 and of the epoch not selected, in <run>/extra/
+
+# Server 1. The MPS daemon is optional and lets the kernels of the four runs overlap (16% faster).
+export CUDA_MPS_PIPE_DIRECTORY=/tmp/rc_mps/pipe CUDA_MPS_LOG_DIRECTORY=/tmp/rc_mps/log
+mkdir -p $CUDA_MPS_PIPE_DIRECTORY $CUDA_MPS_LOG_DIRECTORY && nvidia-cuda-mps-control -d
+GPUS=0,0,0,0 bash scripts/run_step_decay.sh confirm
+
+# Server 1, in a second terminal: share finished runs both ways and move the extra checkpoints to server 2.
+export RSYNC_RSH="ssh -i /root/.ssh/residual_coco_sync -p <port of server 2>"
+EVERY=300 STORE=root@<server 2>:workspace/runs bash scripts/share_runs.sh gpt2_warmup gpt2_step_decay gpt2_step_decay_native2
+
+# Server 2, once the three warm-ups have arrived.
+GPUS=0,0 bash scripts/run_step_decay.sh native2
+```
+
+Both servers end up with every finished run, so either one can build the reports. On server 2 the sharing key may only run `rsync` inside the project
+folder (`restrict,command="/usr/bin/rrsync <project folder>"` in `authorized_keys`).
+
 ## Server setup
 
-Python 3.10 to 3.12, a CUDA GPU with BF16, `git` and `wget`. The scripts use every visible GPU, one run each, unless `GPUS` says otherwise.
+Python 3.10 to 3.12, a CUDA GPU, `git` and `wget`. GPUs older than Ampere have no BF16 hardware and need `precision: fp32`. The scripts use every visible GPU, one run each, unless `GPUS` says otherwise.
 
 - **CUDA build.** The default is `torch==2.6.0` for CUDA 12.4. Override with `TORCH_SPEC` and `TORCH_INDEX`, or set `SKIP_VENV=1` to use an environment you
-  have already activated.
+  have already activated. Volta GPUs such as the V100 need a CUDA 12.6 build, for example `TORCH_SPEC=torch==2.12.1+cu126
+  TORCH_INDEX=https://download.pytorch.org/whl/cu126`.
 - **No direct Hugging Face access.** Set `HF_ENDPOINT` to a mirror, or copy the model folders in by hand.
 - **Disk.** A finished GPT-2 run keeps 0.5 GB of FP32 weights and needs up to three times that while it trains. On Qwen2.5-0.5B it is 2 GB.
 

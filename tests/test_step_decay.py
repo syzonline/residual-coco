@@ -187,7 +187,12 @@ def test_train_resume_evaluate_fork_and_report(tiny_config, monkeypatch, capsys)
     assert saved["rule"]["gamma"] == 0.5 and saved["transition_alphas"] == ALPHAS[arm]
     straight = tiny_config.with_name("tiny_straight.yaml")
     straight.write_text(tiny_config.read_text())
+    monkeypatch.setenv("RC_KEEP_CHECKPOINTS", "1")  # the uninterrupted run also keeps what is normally deleted
     run(train, "--arm", arm, config=straight)
+    monkeypatch.delenv("RC_KEEP_CHECKPOINTS")
+    chosen = json.loads((run_dir(load_config(straight), arm, 17) / "selection.json").read_text())["epoch"]
+    kept = {p.name for p in (run_dir(load_config(straight), arm, 17) / "extra").iterdir()}
+    assert kept == {"stage1.pt", "stage2.pt", "stage3.pt", f"epoch{3 - chosen}.pt"} and not (folder / "extra").exists()
     weights = [torch.load(run_dir(load_config(c), arm, 17) / "best.pt", weights_only=True) for c in (tiny_config, straight)]
     assert all(torch.equal(weights[0][name], weights[1][name]) for name in weights[0])
     assert not list(folder.glob("stage*.pt")) and not list(folder.glob("epoch*.pt"))

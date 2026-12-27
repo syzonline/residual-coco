@@ -39,6 +39,14 @@ def save_weights(model, path):
     tmp.rename(path)
 
 
+def retire(path):
+    """Weights that the run itself no longer needs: deleted, or kept under extra/ if RC_KEEP_CHECKPOINTS is set."""
+    if os.environ.get("RC_KEEP_CHECKPOINTS") and path.exists():
+        (path.parent / "extra").mkdir(exist_ok=True)
+        path.rename(path.parent / "extra" / path.name)
+    path.unlink(missing_ok=True)
+
+
 def load_weights(model, path):
     state = torch.load(path, map_location="cpu", weights_only=True)
     unexpected = model.load_state_dict(state, strict=False).unexpected_keys
@@ -106,6 +114,7 @@ def describe(cfg, model):
         "config": cfg,
         "commit": commit(),
         "gpu_slots": os.environ.get("GPUS"),  # "0,0" means that two jobs shared GPU 0
+        "mps": "CUDA_MPS_PIPE_DIRECTORY" in os.environ,  # with NVIDIA MPS their kernels overlap instead of taking turns
         "model_path": str(find_model(cfg["model"])),
         "trainable_parameters": trainable,
         "total_parameters": sum(p.numel() for p in model.parameters()),

@@ -15,7 +15,7 @@ from dataclasses import asdict
 
 import torch
 
-from checkpoints import DEVICE, autocast, build_model, check_same_training, describe, load_weights, rule_for, save_weights
+from checkpoints import DEVICE, autocast, build_model, check_same_training, describe, load_weights, retire, rule_for, save_weights
 from config import arm_stages, is_pruned, load_config, run_dir, write_rows
 from data import collate, encode, epoch_order, load_records, supervised_tokens
 from diagnostics import slot_use
@@ -186,7 +186,7 @@ def main():
         elif arm == "warmup":  # fixed length, no selection
             save_weights(model, out / "best.pt")
         progress_file.write_text(json.dumps(progress, indent=2))
-        (out / f"stage{index}.pt").unlink(missing_ok=True)  # only needed to resume this stage
+        retire(out / f"stage{index}.pt")  # only needed to resume this stage
 
     if arm == "warmup":
         return
@@ -195,7 +195,7 @@ def main():
     (out / "selection.json").write_text(json.dumps(best, indent=2))
     (out / f"epoch{best['epoch']}.pt").rename(out / "best.pt")
     for leftover in out.glob("epoch*.pt"):
-        leftover.unlink()
+        retire(leftover)
 
 
 if __name__ == "__main__":

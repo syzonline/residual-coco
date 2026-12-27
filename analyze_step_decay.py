@@ -245,16 +245,21 @@ def step_rows(runs, steps):
 
 
 def cost_rows(cfg, split):
+    """One row per arm and GPU model, so that times from different hardware are never averaged."""
     out = []
     for arm in [*cfg["arms"], "warmup"]:
-        folders = [run_dir(cfg, arm, s) for s in cfg["seeds"]]
-        progress = [p for f in folders if (f / "run.json").exists() and (p := read_json(f / "progress.json")) and len(p) == len(arm_stages(cfg, arm))]
-        costs = [c for f in folders if (c := read_json(f / "eval" / split / "cost.json"))]
-        slots = sorted({(read_json(f / "run.json") or {}).get("gpu_slots") or "not recorded" for f in folders if (f / "run.json").exists()})
-        if progress:
-            row = {"arm": SHORT[arm], "runs": len(progress), "updates": sum(s["updates"] for s in progress[0])}
+        by_gpu = {}
+        for folder in (run_dir(cfg, arm, s) for s in cfg["seeds"]):
+            run, stages = read_json(folder / "run.json"), read_json(folder / "progress.json") or []
+            if run and len(stages) == len(arm_stages(cfg, arm)):
+                setting = (run.get("gpu_slots") or "not recorded") + (" with MPS" if run.get("mps") else "")
+                by_gpu.setdefault(run["device"], []).append((setting, stages, read_json(folder / "eval" / split / "cost.json")))
+        for gpu, runs in sorted(by_gpu.items()):
+            settings, progress, costs = zip(*runs)
+            costs = [c for c in costs if c and c[0].get("device", gpu) == gpu]
+            row = {"arm": SHORT[arm], "GPU": gpu, "runs": len(runs), "updates": sum(s["updates"] for s in progress[0])}
             row["training hours"] = float(np.mean([sum(s["train_seconds"] for s in p) for p in progress])) / 3600
-            row |= {"GPUs setting": "; ".join(slots), "peak GB": max(s["peak_memory_gb"] or 0.0 for p in progress for s in p)}
+            row |= {"GPUs setting": "; ".join(sorted(set(settings))), "peak GB": max(s["peak_memory_gb"] or 0.0 for p in progress for s in p)}
             row |= {f"ms per question, batch {c['batch_size']}": float(np.mean([r[i]["ms_per_example"] for r in costs])) for i, c in enumerate(costs[0])} if costs else {}
             out.append(row)
     return out
@@ -410,7 +415,7 @@ def write_report(cfg, split):
         "source questions. The interval is conditional on these trained models, and the seed SD shows their spread. An interval that covers zero does not show equality.")
     if K > 2:
         add("late_slots", "Do the later slots help?", late_rows(runs, K), f"G_late is EM at {K} slots minus EM at 2. H_2 is EM at {K} slots minus EM "
-            f"when slots 3 to {K} repeat the input of slot 2. Neither model was trained to stop at 2 slots, and stopping moves the end marker.")
+            f"when slots 3 to {K} repeat the input of slot 2. No model here was trained to stop at 2 slots, and stopping early moves the end marker.")
         add("flow", f"Answers that change between 2 and {K} slots", flow_rows(runs, K))
         add("shared", "The same, where two arms agree at 2 slots", shared_rows(runs, K), "Selected on model output, so descriptive only.")
     add("horizons", "Exact match by slots used (%)", horizon_rows(runs, K), f"Budgets above {K} are extrapolation.")
@@ -433,7 +438,7 @@ def write_report(cfg, split):
     if cfg["name"] == "gpt2_step_decay_native2":
         add("two_slots", "Two slots: trained that way, or a longer model stopped early", native_rows(runs))
     add("cost", "Training and inference cost", cost_rows(cfg, split), "Training hours are wall time. `0,0,0,0` means that four runs shared the GPU, so "
-        "compare hours only between equal settings. Inference was timed with nothing else running.")
+        "compare hours only between equal settings and on the same GPU. Inference was timed with nothing else running.")
     if split == "val" and cfg["name"] == "gpt2_step_decay" and (ROOT / "results" / "tables" / "accuracy.csv").exists():
         add("archive", "Archived pair, for context", archive_rows(), "Trained before this study and kept apart from it.")
     if any(runs.seeds((arm, "K0")) for arm in STEP_ARMS):

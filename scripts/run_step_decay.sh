@@ -51,7 +51,7 @@ time_inference() {  # config, split: one job at a time on the first GPU, so that
     for arm in $(arms_of $config); do
       echo "python evaluate.py --config $config --arm $arm --seed $seed --split $split --suite cost --missing"
     done
-  done | GPUS=${GPUS:+${GPUS%%,*}} python scripts/pool.py
+  done | GPUS=${GPUS:+${GPUS%%,*}} env -u CUDA_MPS_PIPE_DIRECTORY python scripts/pool.py
 }
 
 case ${1:-} in
