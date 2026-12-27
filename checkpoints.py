@@ -4,7 +4,6 @@ import json
 import platform
 from dataclasses import replace
 
-import peft
 import torch
 import transformers
 
@@ -21,11 +20,10 @@ def autocast(cfg):
 
 
 def build_model(cfg, arm, seed):
-    """Pretrained backbone with new markers. `seed` only affects LoRA and AGCLR gate initialization."""
+    """Pretrained backbone with new markers. `seed` only affects the AGCLR gate initialization."""
     path = find_model(cfg["model"])
     tok = load_tokenizer(path)
-    torch.manual_seed(seed)
-    backbone = load_backbone(path, tok, cfg["tuning"], cfg["lora"])
+    backbone = load_backbone(path, tok)
     torch.manual_seed(seed)
     slot_rms = {"norm": None, "token": backbone.token_rms}[cfg["slot_input"]]
     return LatentReasoner(backbone, gated=arm == "agclr", slot_rms=slot_rms).to(DEVICE), tok
@@ -80,6 +78,5 @@ def describe(cfg, model):
             "python": platform.python_version(),
             "torch": torch.__version__,
             "transformers": transformers.__version__,
-            "peft": peft.__version__,
         },
     }

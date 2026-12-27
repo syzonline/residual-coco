@@ -73,7 +73,7 @@ def answer_nll(model, st, batch, scored="score_mask"):
     return torch.zeros(len(batch["suffix_ids"]), device=values.device).index_add(0, rows, values)
 
 
-def decode_rows(model, tok, st, records, dataset, max_new_tokens):
+def decode_rows(model, tok, st, records, max_new_tokens):
     """Greedy continuation and score of each row. Consumes `st`."""
     rows = []
     for record, ids in zip(records, model.generate(st, max_new_tokens, tok.eos_token_id, tok.pad_token_id).tolist()):
@@ -81,10 +81,8 @@ def decode_rows(model, tok, st, records, dataset, max_new_tokens):
         ids = ids[: ids.index(tok.eos_token_id)] if finished else ids
         text = tok.decode(ids)
         row = {"id": record["id"], "source_id": record["source_id"], "gold": record["answer"], "text": text}
-        row |= score(text, finished, record["answer"], dataset)
+        row |= score(text, finished, record["answer"])
         row["new_tokens"] = len(ids) + finished
-        if "path_length" in record:
-            row["path_length"] = record["path_length"]
         rows.append(row)
     return rows
 
@@ -117,7 +115,7 @@ def run_condition(model, tok, records, items, cfg, rule, K, control=None, cot=Fa
             model.continue_slots(st, K, rule, inputs)
             nll = [None] * len(group) if cot else answer_nll(model, st.fork(), batch).tolist()
             limit = cfg["max_new_tokens"]["cot" if cot else "answer"]
-            scored = decode_rows(model, tok, st, [records[i] for i in group], cfg["dataset"], limit)
+            scored = decode_rows(model, tok, st, [records[i] for i in group], limit)
         for i, row, value in zip(group, scored, nll):
             row |= {"K": K, "nll": value}
             if control and control.startswith("swap"):

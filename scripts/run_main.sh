@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Main comparison. The minimum useful study (C and R with all their interventions) finishes first.
 #   bash scripts/run_main.sh                                    # configs/gsm_main.yaml
-#   CONFIG=configs/gsm_original.yaml bash scripts/run_main.sh   # fallback data
 #   STEP=core bash scripts/run_main.sh                          # only C and R
 set -euo pipefail
 source "$(dirname "$0")/common.sh"

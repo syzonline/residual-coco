@@ -1,8 +1,0 @@
-# Trained 12-slot budget: four slots per removed step. Reuses the gsm_main warm-up of the same seed.
-inherit: gsm_main.yaml
-warmup_from: gsm_main
-stages:
-  - {remove: 1, latents: 4, epochs: 1}
-  - {remove: 2, latents: 8, epochs: 1}
-  - {remove: 3, latents: 12, epochs: 1}
-  - {remove: all, latents: 12, epochs: 2}

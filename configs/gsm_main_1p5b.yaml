@@ -1,5 +1,0 @@
-# Size transfer within the Qwen2.5 family.
-inherit: gsm_main.yaml
-model: Qwen2.5-1.5B
-micro_batch: 8
-eval_batch: 64

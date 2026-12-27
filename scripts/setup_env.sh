@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Create the Python environment on the GPU server and run the three correctness checks.
+# Create the Python environment on the GPU server and run the tests.
 #   bash scripts/setup_env.sh
 #   TORCH_SPEC=torch==2.7.1 TORCH_INDEX=https://download.pytorch.org/whl/cu128 bash scripts/setup_env.sh
 # Pick TORCH_INDEX for the driver shown by nvidia-smi. Set SKIP_VENV=1 to install into the active environment.

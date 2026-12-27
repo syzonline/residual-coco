@@ -18,7 +18,6 @@ class Backbone(nn.Module):
         super().__init__()
         self.hf = hf
         self.register_buffer("marker_ids", torch.tensor(marker_ids), persistent=False)
-        self.marker_delta = None  # trainable marker rows, only in LoRA mode
         self.token_rms = None  # RMS of the pretrained token embeddings
 
     @property
@@ -34,11 +33,7 @@ class Backbone(nn.Module):
         return 0.0
 
     def embed(self, ids):
-        e = self.hf.get_input_embeddings()(ids)
-        if self.marker_delta is not None:
-            match = ids[..., None] == self.marker_ids  # (..., 3)
-            e = e + self.marker_delta[match.int().argmax(-1)] * match.any(-1, keepdim=True)
-        return e
+        return self.hf.get_input_embeddings()(ids)
 
     def norm(self, s):
         """Native final norm, in the backbone's input dtype. (..., d) -> (..., d)"""
@@ -102,7 +97,7 @@ def load_tokenizer(path):
     return tok
 
 
-def load_backbone(path, tok, tuning, lora):
+def load_backbone(path, tok):
     """FP32 weights with new marker rows. The rows depend only on the checkpoint, never on the arm."""
     hf = AutoModelForCausalLM.from_pretrained(path, torch_dtype=torch.float32, attn_implementation="sdpa")
     for module in hf.modules():  # Qwen2 has no dropout. GPT-2's would make z - x_t - p_t inexact
@@ -124,15 +119,4 @@ def load_backbone(path, tok, tuning, lora):
             hf.lm_head.weight[marker_ids] = rows
     backbone = {"qwen2": Backbone, "gpt2": GPT2Backbone}[hf.config.model_type](hf, marker_ids)
     backbone.token_rms = token_rms
-
-    if tuning == "lora":
-        from peft import LoraConfig, inject_adapter_in_model
-
-        targets = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
-        inject_adapter_in_model(
-            LoraConfig(r=lora["r"], lora_alpha=lora["alpha"], lora_dropout=0.0, target_modules=targets), hf
-        )
-        for name, p in hf.named_parameters():
-            p.requires_grad = "lora_" in name
-        backbone.marker_delta = nn.Parameter(torch.zeros(len(MARKERS), table.shape[1]))
     return backbone

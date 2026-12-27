@@ -1,18 +1,16 @@
 """Preparation, serialization, masking and scoring.
 
     python data.py gsm_aug --source <coconut repo>/data
-    python data.py prosqa --source <coconut repo>/data
-    python data.py gsm_original [--source <local copy of openai/gsm8k>]
 
-Each command writes records/<dataset>/{train,val,test}.jsonl, train_order.json and summary.json.
-A record is {id, source_id, split, question, steps, answer} plus path_length for ProsQA.
+Writes records/gsm_aug/{train,val,test}.jsonl, train_order.json and summary.json.
+A record is {id, source_id, split, question, steps, answer}.
 """
 
 import argparse
 import json
 import random
 import re
-from collections import Counter, deque
+from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 
@@ -25,7 +23,6 @@ SUBSET_SEED = 2026
 DELIMITER = "### "
 EXPECTED = {  # counts stated by the Coconut paper and release
     "gsm_aug": {"train": 385620, "val": 500, "test": 1319},
-    "prosqa": {"train": 17886, "val": 300, "test": 500},
 }
 
 # ----------------------------------------------------------------------------------------- preparation
@@ -35,55 +32,13 @@ def question_key(question):
     return " ".join(question.lower().split())
 
 
-def shortest_path(row):
-    """Edges from root to target in the ProsQA graph."""
-    children = {}
-    for a, b in row["edges"]:
-        children.setdefault(a, []).append(b)
-    depth, queue = {row["root"]: 0}, deque([row["root"]])
-    while queue:
-        node = queue.popleft()
-        for child in children.get(node, []):
-            if child not in depth:
-                depth[child] = depth[node] + 1
-                queue.append(child)
-    return depth.get(row["target"])
-
-
-def read_coconut_release(prefix, source):
-    """gsm_*.json or prosqa_*.json from the official repository."""
-    rows = {}
-    for split, name in (("train", "train"), ("val", "valid"), ("test", "test")):
-        rows[split] = json.loads((Path(source) / f"{prefix}_{name}.json").read_text())
-    return rows
-
-
-def read_original_gsm8k(source):
-    """openai/gsm8k main. Holds out 500 train questions and removes <<...>> calculator annotations."""
-    from datasets import load_dataset
-
-    raw = load_dataset(source or "openai/gsm8k", "main")
-
-    def convert(row):
-        solution, answer = row["answer"].split("####")
-        lines = re.sub(r"<<.*?>>", "", solution).split("\n")
-        return {"question": row["question"], "steps": lines, "answer": answer}
-
-    train = [convert(r) for r in raw["train"]]
-    random.Random(SUBSET_SEED).shuffle(train)
-    return {"train": train[500:], "val": train[:500], "test": [convert(r) for r in raw["test"]]}
-
-
 def prepare(dataset, source):
-    rows = {
-        "gsm_aug": lambda: read_coconut_release("gsm", source),
-        "prosqa": lambda: read_coconut_release("prosqa", source),
-        "gsm_original": lambda: read_original_gsm8k(source),
-    }[dataset]()
-
+    """gsm_*.json from the official repository."""
+    names = (("train", "train"), ("val", "valid"), ("test", "test"))
+    rows = {split: json.loads((Path(source) / f"gsm_{name}.json").read_text()) for split, name in names}
     out = RECORDS / dataset
     out.mkdir(parents=True, exist_ok=True)
-    summary = {"dataset": dataset, "source": str(source or "openai/gsm8k (hub)"), "splits": {}}
+    summary = {"dataset": dataset, "source": str(source), "splits": {}}
     held_out = {s: {question_key(r["question"]) for r in rows[s]} for s in ("val", "test")}
     summary["val_test_question_overlap"] = len(held_out["val"] & held_out["test"])
 
@@ -103,10 +58,8 @@ def prepare(dataset, source):
                 "split": split,
                 "question": row["question"].strip(),
                 "steps": [s.strip() for s in row["steps"] if s.strip()],
-                "answer": answer.replace(",", "") if dataset != "prosqa" else answer,
+                "answer": answer.replace(",", ""),
             }
-            if "edges" in row:
-                record["path_length"] = shortest_path(row)
             records.append(record)
         with open(out / f"{split}.jsonl", "w") as f:
             f.writelines(json.dumps(r) + "\n" for r in records)
@@ -117,7 +70,7 @@ def prepare(dataset, source):
             "dropped": dict(dropped),
             "distinct_questions": len(seen),
             "rows_without_steps": sum(not r["steps"] for r in records),
-            "unparsed_gold": sum(parse_answer(DELIMITER + r["answer"], dataset) is None for r in records),
+            "unparsed_gold": sum(parse_answer(DELIMITER + r["answer"]) is None for r in records),
             "steps_per_row": dict(sorted(Counter(len(r["steps"]) for r in records).items())),
         }
         if split == "train":  # one fixed order: a subset of size n is always its first n ids
@@ -215,33 +168,27 @@ def epoch_order(n, seed, stage, epoch):
 # --------------------------------------------------------------------------------------------- scoring
 
 NUMBER = re.compile(r"[+-]?(?=\.?\d)(?:\d{1,3}(?:,\d{3})+|\d*)(?:\.\d*)?")
-ENTITY = re.compile(r"\bis an? (\w+)\s*\.?")
 
 
-def parse_answer(text, dataset):
-    """Answer after the last delimiter: Decimal for GSM8K, entity string for ProsQA, None if malformed."""
+def parse_answer(text):
+    """Decimal after the last delimiter, None if malformed."""
     if "###" not in text:
         return None
     tail = " ".join(text.rsplit("###", 1)[1].split())
-    if dataset == "prosqa":
-        match = ENTITY.search(tail)
-        return match.group(1) if match and match.end() == len(tail) else None
     return Decimal(tail.replace(",", "")) if NUMBER.fullmatch(tail) else None
 
 
-def score(text, finished, gold, dataset):
+def score(text, finished, gold):
     """Status and correctness of one generation. `text` holds generated tokens only."""
-    prediction = parse_answer(text, dataset)
+    prediction = parse_answer(text)
     status = "truncated" if not finished else "malformed" if prediction is None else "ok"
-    correct = status == "ok" and prediction == parse_answer(DELIMITER + gold, dataset)
+    correct = status == "ok" and prediction == parse_answer(DELIMITER + gold)
     return {"prediction": None if prediction is None else str(prediction), "status": status, "correct": correct}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("dataset", choices=["gsm_aug", "prosqa", "gsm_original"])
-    parser.add_argument("--source", help="folder holding the released JSON files, or a local gsm8k copy")
+    parser.add_argument("dataset", choices=["gsm_aug"])
+    parser.add_argument("--source", required=True, help="folder holding the released JSON files")
     args = parser.parse_args()
-    if args.dataset != "gsm_original" and not args.source:
-        parser.error("--source is required for the Coconut release files")
     prepare(args.dataset, args.source)

@@ -94,7 +94,7 @@ def transition(model, tok, records, batch, cfg, rule, K, at=3):
         nll = answer_nll(model, st.fork(), batch).tolist()
         turn = degrees(reads["native"], reads[name]).tolist()
         change = ((reads[name] - reads["native"]).norm(dim=-1) / reads["native"].norm(dim=-1)).tolist()
-        scored = decode_rows(model, tok, st, records, cfg["dataset"], cfg["max_new_tokens"]["answer"])
+        scored = decode_rows(model, tok, st, records, cfg["max_new_tokens"]["answer"])
         for i, row in enumerate(scored):
             extra = {"branch": name, "at": at, "nll": nll[i], "next_read_turn_deg": turn[i]}
             out[i].append(row | extra | {"next_read_change": change[i]})

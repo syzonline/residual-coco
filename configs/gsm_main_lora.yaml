@@ -1,3 +1,0 @@
-# LoRA fallback when full fine-tuning does not fit. Use it for a whole matched block or not at all.
-inherit: gsm_main.yaml
-tuning: lora

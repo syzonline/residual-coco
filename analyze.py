@@ -361,8 +361,9 @@ def main():
     write_csv(out / "main.csv", main_table)
     write_csv(out / "contrasts.csv", contrasts)
     write_csv(out / "trace.csv", traces)
-    with open(out / "flips_6_to_12.jsonl", "w") as f:
-        f.writelines(json.dumps(r) + "\n" for r in flipped)
+    if flipped:
+        with open(out / "flips_6_to_12.jsonl", "w") as f:
+            f.writelines(json.dumps(r) + "\n" for r in flipped)
     with gzip.open(out / "predictions.jsonl.gz", "wt") as f:
         for rows in runs.rows.values():
             f.writelines(json.dumps(r) + "\n" for r in rows.values())
@@ -374,13 +375,6 @@ def main():
                for arm in ORDER if runs.seeds((arm, "K0"))]
     flip_counts = [{"arm": NAMES[a], "seed": s, "change from K=6 to K=12": kind, "questions": len(rows)}
                    for (a, s, kind), rows in sorted(group(flipped, "arm", "seed", "kind").items())]
-    lengths = []
-    for arm in ORDER:
-        seeds = runs.seeds((arm, "core"))
-        rows = [r for s in seeds for r in runs.rows[arm, s, "core"].values() if "path_length" in r]
-        if rows:
-            by = sorted(group(rows, "path_length").items())
-            lengths.append({"arm": NAMES[arm]} | {f"path {k[0]}": 100 * float(np.mean([r["correct"] for r in v])) for k, v in by})
 
     sections = [f"# {cfg['name']} on {args.split}\n", f"{cfg['model']}, {cfg['tuning']} tuning, dataset {cfg['dataset']}, "
                 f"training rows {cfg['train_subset'] or 'all'}, seeds {cfg['seeds']}.\n"]
@@ -410,7 +404,6 @@ def main():
         worst = [max(r[k] for r in vjps) for k in ("skip_minus_stopped_error", "skip_minus_plain_error")]
         sections.append(f"Local VJP check with a unit upstream vector: the largest error of the identity term is {worst[0]:.2e}, "
                         f"and of I − P it is {worst[1]:.2e}.\n")
-    add("Exact match by shortest-path length", lengths)
     if traces:
         figure(cfg, runs, traces, out / "mechanism.png")
         sections.append("## State scale, relative update and answer quality\n\n![mechanism](mechanism.png)\n\nLines are medians "
