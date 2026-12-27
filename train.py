@@ -11,14 +11,15 @@ import argparse
 import json
 import math
 import time
+from dataclasses import asdict
 
 import torch
 
-from checkpoints import DEVICE, autocast, build_model, describe, load_weights, rule_for, save_weights
+from checkpoints import DEVICE, autocast, build_model, check_same_training, describe, load_weights, rule_for, save_weights
 from config import arm_stages, is_pruned, load_config, run_dir, write_rows
 from data import collate, encode, epoch_order, load_records, supervised_tokens
 from diagnostics import slot_use
-from evaluate import run_condition, summarize
+from evaluate import applies, run_condition, summarize
 from rollout import RULES
 
 
@@ -85,6 +86,7 @@ def main():
     args = parser.parse_args()
     cfg, arm, seed = load_config(args.config), args.arm, args.seed
     out = run_dir(cfg, arm, seed)
+    check_same_training(cfg, arm, seed)
     if (out / "best.pt").exists() or is_pruned(out):
         print(f"{out} is complete")
         return
@@ -104,7 +106,8 @@ def main():
             load_weights(model, out / f"stage{len(progress)}.pt")
     elif arm != "warmup":
         load_weights(model, run_dir(cfg, "warmup", seed) / "best.pt")
-    (out / "run.json").write_text(json.dumps({"arm": arm, "seed": seed, **describe(cfg, model)}, indent=2))
+    facts = {"arm": arm, "seed": seed, "rule": asdict(rule), "transition_alphas": rule.alphas(stages[-1]["latents"])}
+    (out / "run.json").write_text(json.dumps(facts | describe(cfg, model), indent=2))
 
     train_items = encode(load_records(cfg["dataset"], "train", cfg["train_subset"]), tok)
     val_records = load_records(cfg["dataset"], "val")
@@ -115,6 +118,8 @@ def main():
         stage, final = stages[index], index == len(stages) - 1
         number = 0 if arm == "warmup" else index + 1  # data-order key, shared by all arms
         write_examples(out / "examples.txt", train_items, cfg, stage, tok, marker_ids)
+        coefficients = {"stage": index + 1, "slots": stage["latents"], "transition_alphas": rule.alphas(stage["latents"])}
+        log.write(json.dumps(coefficients) + "\n")
         updates_per_epoch = math.ceil(len(train_items) / cfg["batch_size"])
         total_updates = updates_per_epoch * stage["epochs"]
         optimizer = torch.optim.AdamW(  # reset at every stage boundary
@@ -171,6 +176,11 @@ def main():
             | {"peak_memory_gb": torch.cuda.max_memory_allocated() / 1e9 if DEVICE == "cuda" else None}
             | {"epoch_results": epochs}
         )
+        controls = [c for c in ("hold_2", "swap_4") if applies(c, stage["latents"])]
+        if not final and controls:  # on the text this stage keeps, before its weights are replaced
+            rows = slot_use(model, tok, val_items, cfg, rule, stage, controls)
+            rows = [{"id": r["id"], "source_id": r["source_id"], **row} for r, row in zip(val_records, rows)]
+            write_rows(out / f"stage{index + 1}_slots.jsonl", rows, arm=arm, seed=seed, split="val")
         if not final:
             save_weights(model, out / f"stage{index + 1}.pt")
         elif arm == "warmup":  # fixed length, no selection

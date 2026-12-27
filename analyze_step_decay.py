@@ -1,0 +1,461 @@
+"""Report of the step-decay study. Reads saved rows only, so it needs no GPU and no weights.
+
+    python analyze_step_decay.py --config configs/gpt2_step_decay.yaml
+    python analyze_step_decay.py --config configs/gpt2_step_decay_native2.yaml --split val
+
+Writes results/<config>/<split>/: report.md, every table as CSV, predictions.jsonl.gz, horizons.png and, on validation,
+late_slots.png. Runs that are not finished are listed as pending and never enter a paired comparison.
+"""
+
+import argparse
+import csv
+import gzip
+import json
+
+import numpy as np
+
+from analyze import (BLUE, GRID, INK, MUTED, ORANGE, Runs, bootstrap, contrast, diagnostics, group, mean_em, read_json, table,
+                     write_csv)
+from config import RECORDS, RESULTS, ROOT, RUNS, arm_stages, load_config, read_rows, run_dir, trained_budget
+
+C, R, FIRST, DECAY = STEP_ARMS = ("coconut", "residual", "residual_first", "residual_step_decay")
+SHORT = {"warmup": "Explicit CoT", C: "C", R: "R", FIRST: "First", DECAY: "StepDecay", "pause": "Pause", "direct": "Direct"}
+AQUA = "#00b894"
+STYLE = {C: dict(color=BLUE, marker="o"), R: dict(color=ORANGE, marker="s"), FIRST: dict(color=AQUA, marker="^"),
+         DECAY: dict(color=INK, marker="D"), "pause": dict(color=MUTED, marker="v", linestyle=(0, (4, 2)))}
+SECONDARY = [(DECAY, R), (FIRST, C), (FIRST, R), (DECAY, FIRST), (R, C)]
+STEPS = [("0-1", 0, 1), ("2", 2, 2), ("3", 3, 3), ("4+", 4, 99)]
+
+
+def span(low, high, digits=1):
+    return f"[{low:.{digits}f}, {high:.{digits}f}]"
+
+
+def difference(runs, terms, keep=slice(None)):
+    """EM and answer-NLL columns of one paired difference, or None if no seed has every cell."""
+    em = contrast(runs, terms, keep=keep)
+    if em is None:
+        return None
+    nll = contrast(runs, terms, "nll", keep)
+    return {"seeds": em["seeds"], "EM, pp": em["difference_pp"], "95% CI": span(em["ci_low"], em["ci_high"]), "per seed": em["per_seed"],
+            "seed SD": em["seed_sd"], "only first right": em["wins"], "only second right": em["losses"],
+            "answer NLL": nll["difference_pp"], "NLL 95% CI": span(nll["ci_low"], nll["ci_high"], 2)}
+
+
+# --------------------------------------------------------------------------------------------- what is finished
+
+
+def status_rows(runs):
+    """One cell per requested arm and seed. Nothing is hidden because it has not been run."""
+    def cell(arm, seed):
+        folder = run_dir(runs.cfg, arm, seed)
+        if (arm, seed, "core") in runs.rows:
+            return "done"
+        if (folder / "selection.json").exists():
+            return f"trained, not scored on {runs.split}"
+        done = read_json(folder / "progress.json") or []
+        return f"in training, {len(done)} of {len(arm_stages(runs.cfg, arm))} stages" if (folder / "run.json").exists() else "pending"
+
+    return [{"arm": SHORT[arm]} | {f"seed {s}": cell(arm, s) for s in runs.cfg["seeds"]} for arm in ["warmup", *runs.cfg["arms"]]]
+
+
+def main_rows(runs):
+    out = []
+    for arm in [*runs.cfg["arms"], "warmup"]:
+        seeds = runs.seeds((arm, "core"))
+        row = {"arm": SHORT[arm], "slots": trained_budget(runs.cfg, arm), "seeds": len(seeds)}
+        if seeds:
+            em = 100 * runs.values(arm, "core", seeds).mean(0)
+            rows = [r for s in seeds for r in runs.rows[arm, s, "core"].values()]
+            row |= {"EM %": float(em.mean()), "per seed": " / ".join(f"{e:.1f}" for e in em)}
+            row["seed SD"] = float(em.std(ddof=1)) if len(seeds) > 1 else None
+            row["answer NLL"] = None if rows[0]["nll"] is None else float(np.mean([r["nll"] for r in rows]))
+            row |= {f"{k} %": 100 * sum(r["status"] == k for r in rows) / len(rows) for k in ("malformed", "truncated")}
+            row["new tokens"] = float(np.mean([r["new_tokens"] for r in rows]))
+        out.append(row)
+    return out
+
+
+def comparison_rows(runs):
+    """The prespecified differences at the trained number of slots."""
+    arms, primary = runs.cfg["arms"], tuple(runs.cfg["primary"])
+    pairs = [("primary", *primary)] + [("secondary", a, b) for a, b in SECONDARY if (a, b) != primary]
+    pairs += [("control", a, b) for b in ("pause", "direct") for a in STEP_ARMS] + [("control", "pause", "direct")]
+    out = []
+    for role, a, b in pairs:
+        if a in arms and b in arms:
+            found = difference(runs, [(1, a, "core"), (-1, b, "core")])
+            out.append({"role": role, "difference": f"{SHORT[a]} − {SHORT[b]}"} | (found or {"seeds": 0, "95% CI": "pending"}))
+    return out
+
+
+# ---------------------------------------------------------------------------------------------- the later slots
+
+
+def late_rows(runs, K):
+    """G_late = EM_K − EM_2 and H_2 = EM_K − EM_K with x_2 repeated in slots 3..K, always next to their endpoints."""
+    out = []
+    for arm in runs.cfg["arms"]:
+        gain = contrast(runs, [(1, arm, f"K{K}"), (-1, arm, "K2")]) if runs.seeds((arm, "K2")) else None
+        held = contrast(runs, [(1, arm, "core"), (-1, arm, "hold_2")])
+        if gain:
+            out.append({"arm": SHORT[arm], "seeds": gain["seeds"], "EM at 2 slots": mean_em(runs, arm, "K2"), f"EM at {K} slots": mean_em(runs, arm, f"K{K}"),
+                        "G_late, pp": gain["difference_pp"], "G_late 95% CI": span(gain["ci_low"], gain["ci_high"]), "G_late per seed": gain["per_seed"]}
+                       | ({"EM with x2 held": mean_em(runs, arm, "hold_2"), "H_2, pp": held["difference_pp"],
+                           "H_2 95% CI": span(held["ci_low"], held["ci_high"]), "H_2 per seed": held["per_seed"]} if held else {}))
+    return out
+
+
+def flow_rows(runs, K):
+    """What happens to each answer between 2 and K slots. Counts are question-seed pairs."""
+    out = []
+    for arm in runs.cfg["arms"]:
+        every = runs.seeds((arm, "K2"), (arm, f"K{K}"))
+        for seeds in [[s] for s in every] + ([every] if len(every) > 1 else []):
+            early, late = (runs.values(arm, cond, seeds).astype(bool) for cond in ("K2", f"K{K}"))
+            fixed, lost = int((~early & late).sum()), int((early & ~late).sum())
+            share = lambda part, whole: f"{part}/{whole} = {100 * part / whole:.1f}%" if whole else None
+            out.append({"arm": SHORT[arm], "seed": seeds[0] if len(seeds) == 1 else "all", "both right": int((early & late).sum()),
+                        "wrong → right": fixed, "right → wrong": lost, "both wrong": int((~early & ~late).sum()),
+                        "corrected": share(fixed, int((~early).sum())), "reversed": share(lost, int(early.sum()))})
+    return out
+
+
+def shared_rows(runs, K):
+    """The same flow on questions where two arms agree at 2 slots. Conditioning on model output, so descriptive only."""
+    out = []
+    for a, b in [(DECAY, C), *SECONDARY]:
+        seeds = runs.seeds(*[(arm, cond) for arm in (a, b) for cond in ("K2", f"K{K}")]) if {a, b} <= set(runs.cfg["arms"]) else []
+        if seeds:
+            early = [runs.values(arm, "K2", seeds).astype(bool) for arm in (a, b)]
+            late = [runs.values(arm, f"K{K}", seeds).astype(bool) for arm in (a, b)]
+            wrong, right = ~early[0] & ~early[1], early[0] & early[1]
+            out.append({"first / second": f"{SHORT[a]} / {SHORT[b]}", "seeds": len(seeds), "both wrong at 2": int(wrong.sum()),
+                        "first corrects": int((wrong & late[0]).sum()), "second corrects": int((wrong & late[1]).sum()),
+                        "both right at 2": int(right.sum()), "first keeps": int((right & late[0]).sum()), "second keeps": int((right & late[1]).sum())})
+    return out
+
+
+def horizon_rows(runs, K):
+    label = {k: f"K={k}" + (" (extrapolated)" if k > K else "") for k in runs.cfg["horizons"]}
+    return [{"arm": SHORT[arm]} | {label[k]: mean_em(runs, arm, f"K{k}") for k in label}
+            for arm in runs.cfg["arms"] if runs.seeds((arm, "K0"))]
+
+
+def replacement_rows(runs, K):
+    """EM with slot inputs replaced at the trained budget. All other slots keep the inputs of the intact run."""
+    names = {"core": "own", "replay": "x1 in all", "swap": "other question"} | {f"swap_{t}": f"other in {t}" for t in range(1, K + 1)}
+    names |= {f"hold_{t}": f"x{t} held after {t}" for t in range(2, K)}
+    matrix = [{"arm": SHORT[arm]} | {label: mean_em(runs, arm, cond) for cond, label in names.items()}
+              for arm in STEP_ARMS if runs.seeds((arm, "swap"))]
+    costs = []
+    for arm in STEP_ARMS:
+        for cond, label in list(names.items())[1:]:
+            found = difference(runs, [(1, arm, "core"), (-1, arm, cond)])
+            if found:
+                costs.append({"arm": SHORT[arm], "condition": cond, "slots replaced": label} | found)
+    return matrix, costs
+
+
+def cross_rows(runs):
+    """Fixed weights within a row. The diagonal is the matched rule."""
+    return [{"trained as": SHORT[arm]} | {f"run as {SHORT[rule]}": mean_em(runs, arm, f"rule_{rule}") for rule in STEP_ARMS}
+            for arm in STEP_ARMS if runs.seeds((arm, f"rule_{arm}"))]
+
+
+# ------------------------------------------------------------------------------------------- inside the rollout
+
+
+def question_interval(rows, value):
+    """Mean over seeds per question, then the bootstrap over source questions."""
+    by = group(rows, "id")
+    means = np.array([np.mean([value(r) for r in by[key]]) for key in sorted(by)])
+    clusters = np.unique([by[key][0]["source_id"] for key in sorted(by)], return_inverse=True)[1]
+    return float(means.mean()), *bootstrap(means, clusters)
+
+
+def fork_rows(cfg):
+    """Effect of one changed coefficient when every later slot is computed anew. Also how exactly the native branch repeats."""
+    out, gaps = [], []
+    for arm in STEP_ARMS:
+        rows = diagnostics(cfg, arm, "fork")
+        native = {(r["seed"], r["id"], r["at"]): r for r in rows if r["branch"] == "native"}
+        gaps += [(abs(r["nll"] - r["whole_nll"]), r["text"] != r["whole_text"]) for r in native.values()]
+        for (at, branch), part in sorted(group(rows, "at", "branch").items()):
+            base = native[part[0]["seed"], part[0]["id"], at]
+            if branch == "native" or part[0]["alpha"] == base["alpha"]:
+                continue
+            same = lambda r: native[r["seed"], r["id"], at]
+            nll = question_interval(part, lambda r: r["nll"] - same(r)["nll"])
+            em = question_interval(part, lambda r: 100 * (r["correct"] - same(r)["correct"]))
+            out.append({"weights": SHORT[arm], "transition": at, "native alpha": f"{base['alpha']:g}", "alpha used": f"{part[0]['alpha']:g}",
+                        "seeds": len({r["seed"] for r in part}), "questions": len({r["id"] for r in part}),
+                        "NLL change": nll[0], "NLL 95% CI": span(*nll[1:], 2), "EM change, pp": em[0], "EM 95% CI": span(*em[1:]),
+                        "turn of next input, deg": float(np.median([r["next_read_turn_deg"] for r in part]))})
+    check = {"largest NLL gap": max(g for g, _ in gaps), "answers that differ": sum(d for _, d in gaps), "rollouts": len(gaps)} if gaps else None
+    return out, check
+
+
+METRICS = {"alpha": "alpha", "rms_s": "RMS s", "rms_b": "RMS b", "rms_delta": "RMS D", "r_b": "r, update / carry", "q_b": "q, its orthogonal part",
+           "cos_b": "cos(D, b)", "read_turn_deg": "turn of input, deg"}
+
+
+def mechanism_rows(cfg, K):
+    """Medians and quartiles of every transition inside the trained budget, pooled over seeds and the fixed questions."""
+    short, full = [], []
+    for arm in STEP_ARMS:
+        for (t,), rows in sorted(group(diagnostics(cfg, arm, "trace"), "t").items()):
+            if 1 <= t < K and "r_b" in rows[0]:
+                q = {m: np.percentile([r[m] for r in rows], [50, 25, 75]) for m in METRICS}
+                key = {"arm": SHORT[arm], "transition": f"{t} → {t + 1}"}
+                short.append(key | {METRICS[m]: float(v[0]) for m, v in q.items()} | {"alpha": f"{q['alpha'][0]:g}"})
+                full.append(key | {"rows": len(rows)} | {f"{m}{tail}": float(x) for m, v in q.items() for tail, x in zip(("", "_q25", "_q75"), v)})
+    return short, full
+
+
+def stage_rows(cfg):
+    """Validation loss of the text a stage keeps, right after that stage, and what replacing slots adds to it."""
+    out = []
+    for arm in cfg["arms"]:
+        for number, stage in enumerate(arm_stages(cfg, arm), 1):
+            files = [run_dir(cfg, arm, s) / f"stage{number}_slots.jsonl" for s in cfg["seeds"]]
+            rows = [r for f in files if f.exists() for r in read_rows(f)]
+            if rows:
+                row = {"after stage": number, "arm": SHORT[arm], "slots": stage["latents"], "seeds": len({r["seed"] for r in rows}),
+                       "loss, own slots": float(np.mean([r["own"] for r in rows]))}
+                for name, label in (("hold_2", "x2 held adds"), ("swap_4", "other question in slot 4 adds")):
+                    mean, low, high = question_interval(rows, lambda r: r[name] - r["own"])
+                    row[label] = f"{mean:.3f} {span(low, high, 3)}"
+                out.append(row)
+    return sorted(out, key=lambda r: -r["after stage"])
+
+
+def step_rows(runs, steps):
+    """Exploratory: EM and the primary difference by the number of reference steps."""
+    out, (a, b) = [], runs.cfg["primary"]
+    for label, low, high in STEPS:
+        keep = (steps >= low) & (steps <= high)
+        row = {"reference steps": label, "questions": int(keep.sum())}
+        for arm in runs.cfg["arms"]:
+            seeds = runs.seeds((arm, "core"))
+            row[SHORT[arm]] = float(100 * runs.values(arm, "core", seeds)[keep].mean()) if seeds else None
+        found = difference(runs, [(1, a, "core"), (-1, b, "core")], keep)
+        out.append(row | ({f"{SHORT[a]} − {SHORT[b]}, pp": found["EM, pp"], "95% CI": found["95% CI"]} if found else {}))
+    return out
+
+
+def cost_rows(cfg, split):
+    out = []
+    for arm in [*cfg["arms"], "warmup"]:
+        folders = [run_dir(cfg, arm, s) for s in cfg["seeds"]]
+        progress = [p for f in folders if (f / "run.json").exists() and (p := read_json(f / "progress.json")) and len(p) == len(arm_stages(cfg, arm))]
+        costs = [c for f in folders if (c := read_json(f / "eval" / split / "cost.json"))]
+        slots = sorted({(read_json(f / "run.json") or {}).get("gpu_slots") or "not recorded" for f in folders if (f / "run.json").exists()})
+        if progress:
+            row = {"arm": SHORT[arm], "runs": len(progress), "updates": sum(s["updates"] for s in progress[0])}
+            row["training hours"] = float(np.mean([sum(s["train_seconds"] for s in p) for p in progress])) / 3600
+            row |= {"GPUs setting": "; ".join(slots), "peak GB": max(s["peak_memory_gb"] or 0.0 for p in progress for s in p)}
+            row |= {f"ms per question, batch {c['batch_size']}": float(np.mean([r[i]["ms_per_example"] for r in costs])) for i, c in enumerate(costs[0])} if costs else {}
+            out.append(row)
+    return out
+
+
+def archive_rows():
+    """The earlier pair, trained before this study. It is context and never enters a contrast here."""
+    with open(ROOT / "results" / "tables" / "accuracy.csv") as f:
+        rows = {(r["arm"], r["condition"]): float(r["em_pct"]) for r in csv.DictReader(f)
+                if r["study"] == "gpt2_main" and r["split"] == "val"}
+    names = {"K2": "EM at 2 slots", "K4": "EM at 4 slots", "core": "EM at 6 slots", "hold_2": "EM with x2 held"}
+    return [{"archived run": f"gpt2_main {SHORT[arm]}, seed 17"} | {label: rows[arm, cond] for cond, label in names.items()} for arm in (C, R)]
+
+
+def native_rows(runs):
+    """Two slots trained natively against six-slot models of the same seeds stopped after two."""
+    out, six = [], Runs(load_config(ROOT / "configs" / "gpt2_step_decay.yaml"), runs.split)
+    for name, source, cond in (("trained with 2 slots", runs, "core"), ("trained with 6 slots, stopped after 2", six, "K2"),
+                               ("trained with 6 slots, all used", six, "core")):
+        found = difference(source, [(1, R, cond), (-1, C, cond)])
+        out.append({"models": name, "C": mean_em(source, C, cond), "R": mean_em(source, R, cond)}
+                   | ({"R − C, pp": found["EM, pp"], "95% CI": found["95% CI"], "per seed": found["per seed"]} if found else {"95% CI": "pending"}))
+    return out
+
+
+# ------------------------------------------------------------------------------------------------------- output
+
+
+def write_predictions(path, runs, steps, K):
+    """Every scored answer with its rule, budgets and intervention. The generated text stays in the raw outputs."""
+    fields = ("id", "source_id", "gold", "prediction", "status", "correct", "nll", "new_tokens")
+    with gzip.open(path, "wt") as f:
+        def write(arm, seed, rule, slots, intervention, row):
+            facts = {"arm": arm, "seed": seed, "split": runs.split, "rule": rule, "trained_slots": trained_budget(runs.cfg, arm),
+                     "evaluated_slots": slots, "intervention": intervention, "donor_id": row.get("donor_id"), "gold_steps": steps[row["id"]]}
+            f.write(json.dumps(facts | {k: row[k] for k in fields}) + "\n")
+
+        for (arm, seed, cond), rows in runs.rows.items():
+            kind, _, value = cond.partition("_")
+            for row in rows.values():
+                write(arm, seed, value if kind == "rule" else arm, row["K"], cond if kind in ("swap", "hold", "replay") else None, row)
+        if runs.split == "val":
+            for arm in STEP_ARMS:
+                for row in diagnostics(runs.cfg, arm, "fork"):
+                    write(arm, row["seed"], arm, K, f"alpha_{row['at']}={row['alpha']:g}, later slots recomputed", row)
+
+
+def new_axes(n, size, **kwargs):
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    plt.rcParams.update({"font.size": 9, "text.color": INK, "axes.labelcolor": MUTED, "xtick.color": MUTED, "ytick.color": MUTED,
+                         "axes.edgecolor": GRID, "axes.titlesize": 9.5, "axes.titlelocation": "left"})
+    fig, axes = plt.subplots(1, n, figsize=size, constrained_layout=True, squeeze=False, **kwargs)
+    for ax in axes[0]:
+        ax.grid(axis="y", color=GRID, linewidth=0.8)
+        ax.set_axisbelow(True)
+        ax.spines[["top", "right", "left"]].set_visible(False)
+    return fig, axes[0]
+
+
+LINE = dict(linewidth=2, markersize=6, markeredgecolor="white", markeredgewidth=0.8)
+
+
+def horizon_figure(runs, K, path):
+    """EM by number of slots before answering. Thin vertical lines span the seeds, slightly shifted per arm."""
+    fig, (ax,) = new_axes(1, (7.6, 4.2))
+    ends, arms = [], [a for a in STYLE if a in runs.cfg["arms"]]
+    for number, arm in enumerate(arms):
+        points = [(k, 100 * runs.values(arm, f"K{k}", s).mean(0)) for k in runs.cfg["horizons"] if (s := runs.seeds((arm, f"K{k}")))]
+        if points:
+            x, y = [k + 0.09 * (number - (len(arms) - 1) / 2) for k, _ in points], [v.mean() for _, v in points]
+            ax.vlines(x, [v.min() for _, v in points], [v.max() for _, v in points], color=STYLE[arm]["color"], linewidth=1.3, alpha=0.7)
+            ax.plot(x, y, label=SHORT[arm], **STYLE[arm], **LINE)
+            ends.append([y[-1], SHORT[arm]])
+    if "direct" in runs.cfg["arms"] and (seeds := runs.seeds(("direct", "core"))):
+        level, right = 100 * runs.values("direct", "core", seeds).mean(), max(runs.cfg["horizons"])
+        ax.plot([0, right], [level, level], color=MUTED, linewidth=1, linestyle=(0, (1, 2)))
+        ends.append([level, "Direct (no slots)"])
+    ax.set_ylim(0, None)
+    gap, last = 0.045 * ax.get_ylim()[1], -np.inf  # keep the line-end labels apart
+    for y, name in sorted(ends):
+        last = max(y, last + gap)
+        ax.annotate(name, (max(runs.cfg["horizons"]) + 0.45, last), va="center", fontsize=9, color=INK, annotation_clip=False)
+    ax.axvspan(K, max(runs.cfg["horizons"]), color=GRID, alpha=0.35, lw=0)
+    ax.annotate(f"beyond the {K} trained slots", (K, 1), xycoords=("data", "axes fraction"), xytext=(4, -11), textcoords="offset points", fontsize=8, color=MUTED)
+    ax.set(title=f"Exact match by slots used before answering, {runs.split} (%)", xlabel="latent slots", xticks=runs.cfg["horizons"])
+    fig.savefig(path, dpi=180)
+
+
+def late_figure(runs, K, path):
+    """Do inputs that keep moving go with corrected answers? Between runs, then between questions of the same arm."""
+    from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
+
+    fig, axes = new_axes(3, (12.0, 3.7), sharey=True)
+    for arm in STEP_ARMS:
+        trace = group([r for r in diagnostics(runs.cfg, arm, "trace") if 2 <= r["t"] < K], "seed", "id")
+        pairs, small = [], dict(markersize=7, markeredgecolor="white", markeredgewidth=0.8, linestyle="none")
+        seeds = [s for s in runs.seeds((arm, "K2"), (arm, f"K{K}")) if any(key[0] == s for key in trace)]
+        for number, seed in enumerate(seeds):
+            early, late = runs.rows[arm, seed, "K2"], runs.rows[arm, seed, f"K{K}"]
+            wrong = [i for i in early if not early[i]["correct"]]
+            rate = 100 * np.mean([late[i]["correct"] for i in wrong])
+            own = {key[1]: rows for key, rows in trace.items() if key[0] == seed}
+            for ax, metric in zip(axes, ("read_turn_deg", "r_b")):
+                x = float(np.median([np.mean([r[metric] for r in rows]) for rows in own.values()]))
+                ax.plot(x, rate, label=SHORT[arm] if number == 0 else None, **{**STYLE[arm], **small})
+                if number == len(seeds) - 1:
+                    ax.annotate(SHORT[arm], (x, rate), xytext=(7, 4), textcoords="offset points", fontsize=8.5, color=INK)
+            pairs += [(np.mean([r["read_turn_deg"] for r in own[i]]), late[i]["correct"]) for i in wrong if i in own]
+        if len(pairs) >= 9:
+            thirds = np.array_split(np.array(sorted(pairs), float), 3)
+            axes[2].plot([t[:, 0].mean() for t in thirds], [100 * t[:, 1].mean() for t in thirds], label=SHORT[arm], **STYLE[arm], **LINE)
+    axes[0].set(title="Between runs: turn of the input", xlabel=f"median over transitions 2 to {K - 1} (deg)",
+                ylabel=f"wrong at 2 slots, right at {K} (%)")
+    axes[1].set(title="Between runs: update relative to its carry", xlabel="median |D| / |b| (log)", xscale="log")
+    axes[1].xaxis.set_major_locator(LogLocator(subs=(1, 2, 5)))
+    axes[1].xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
+    axes[1].xaxis.set_minor_formatter(NullFormatter())
+    axes[2].set(title="Within an arm: thirds of the questions by turn", xlabel="mean turn of each third (deg)")
+    for ax in axes[:2]:
+        ax.margins(x=0.2)  # room for the labels
+    axes[0].set_ylim(0, None)
+    fig.legend(*axes[0].get_legend_handles_labels(), loc="outside upper left", ncols=4, frameon=False, fontsize=9)
+    fig.savefig(path, dpi=180)
+
+
+def write_report(cfg, split):
+    runs, K = Runs(cfg, split), trained_budget(cfg, C)
+    if not any(arm != "warmup" for arm, *_ in runs.rows):
+        print(f"no {split} predictions under {RUNS / cfg['name']}")
+        return
+    out = RESULTS / cfg["name"] / split
+    out.mkdir(parents=True, exist_ok=True)
+    steps = {r["id"]: len(r["steps"]) for r in read_rows(RECORDS / cfg["dataset"] / f"{split}.jsonl")}
+    sections = [f"# {cfg['name']} on {split}\n", f"{cfg['model']}, all {cfg['train_subset'] or 'training'} rows, {K} trained slots, seeds "
+                f"{cfg['seeds']}, step_decay_gamma {cfg['step_decay_gamma']}. Generated by `analyze_step_decay.py` from saved rows.\n"]
+
+    def add(name, title, rows, note="", full=None):
+        if rows:
+            columns = list(dict.fromkeys(k for r in rows for k in r))
+            sections.extend([f"## {title}\n", *([note + "\n"] if note else []), table(rows, columns)])
+            write_csv(out / f"{name}.csv", full or rows)
+
+    chosen = " The same questions chose the epoch, so these values are slightly optimistic." if split == "val" else ""
+    add("status", "What is finished", status_rows(runs), "Only seeds with every cell of a comparison enter it.")
+    add("main", "Accuracy at the trained number of slots", main_rows(runs), "Greedy numeric exact match. Malformed and truncated answers count "
+        "as wrong. Answer NLL is summed over the answer text of a question." + chosen)
+    add("comparisons", "Paired differences", comparison_rows(runs), ("The first row is the primary endpoint of the study. " if split == "test" else
+        "Validation only: the primary endpoint is the first row on the test set. ") + "Question means over the matched seeds, 10,000 resamples of "
+        "source questions. The interval is conditional on these trained models, and the seed SD shows their spread. An interval that covers zero does not show equality.")
+    if K > 2:
+        add("late_slots", "Do the later slots help?", late_rows(runs, K), f"G_late is EM at {K} slots minus EM at 2. H_2 is EM at {K} slots minus EM "
+            f"when slots 3 to {K} repeat the input of slot 2. Neither model was trained to stop at 2 slots, and stopping moves the end marker.")
+        add("flow", f"Answers that change between 2 and {K} slots", flow_rows(runs, K))
+        add("shared", "The same, where two arms agree at 2 slots", shared_rows(runs, K), "Selected on model output, so descriptive only.")
+    add("horizons", "Exact match by slots used (%)", horizon_rows(runs, K), f"Budgets above {K} are extrapolation.")
+    matrix, costs = replacement_rows(runs, K)
+    add("replaced_slots", "Exact match with slot inputs replaced (%)", matrix, "`other` is the input computed for another question. The paired "
+        "cost of each replacement, with intervals, is in replaced_slots.csv.", costs)
+    if split == "val":
+        add("cross_rule", "Trained rule by inference rule (EM %)", cross_rows(runs), "Fixed weights within a row. A swapped rule is a distribution "
+            "shift, so this does not show what training with a rule gains.")
+        forks, check = fork_rows(cfg)
+        add("forks", "One changed coefficient, later slots recomputed", forks, "Difference to the native coefficient at the same transition, on the "
+            "fixed validation subset. Prompt, weights, earlier slots and slot count are shared." + (f" Check: over {check['rollouts']} rollouts the native "
+            f"branch repeats the uninterrupted one with a largest NLL gap of {check['largest NLL gap']:.1e} and {check['answers that differ']} different answers." if check else ""))
+        short, full = mechanism_rows(cfg, K)
+        add("mechanism", "Scale and motion of each transition (medians)", short, "Effective carry b = (1 − alpha)(x + p) + alpha s, so that the next state "
+            "is b + D. For C this includes the position embedding p, unlike `q` in the older reports. Quartiles are in mechanism.csv.", full)
+        add("stage_slots", "Slot dependence during the curriculum (nats per question)", stage_rows(cfg), "Loss of the text that the stage still writes out.")
+    add("reference_steps", "By number of reference steps (exploratory)", step_rows(runs, np.array([steps[i] for i in sorted(steps)])),
+        "The number of written steps is not a measure of the reasoning a question needs.")
+    if cfg["name"] == "gpt2_step_decay_native2":
+        add("two_slots", "Two slots: trained that way, or a longer model stopped early", native_rows(runs))
+    add("cost", "Training and inference cost", cost_rows(cfg, split), "Training hours are wall time. `0,0,0,0` means that four runs shared the GPU, so "
+        "compare hours only between equal settings. Inference was timed with nothing else running.")
+    if split == "val" and cfg["name"] == "gpt2_step_decay" and (ROOT / "results" / "tables" / "accuracy.csv").exists():
+        add("archive", "Archived pair, for context", archive_rows(), "Trained before this study and kept apart from it.")
+    if any(runs.seeds((arm, "K0")) for arm in STEP_ARMS):
+        horizon_figure(runs, K, out / "horizons.png")
+        sections.append("![Exact match by slots used](horizons.png)\n")
+    if split == "val" and K > 2 and any(diagnostics(cfg, arm, "trace") for arm in STEP_ARMS):
+        late_figure(runs, K, out / "late_slots.png")
+        sections.append("![Motion of the inputs and late corrections](late_slots.png)\n\nCorrections are measured on all validation questions, "
+                        "motion on the traced subset.\n")
+    write_predictions(out / "predictions.jsonl.gz", runs, steps, K)
+    (out / "report.md").write_text("\n".join(sections))
+    print(out / "report.md")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--config", required=True)
+    parser.add_argument("--split", nargs="+", default=["val", "test"], choices=["val", "test"])
+    args = parser.parse_args()
+    for split in args.split:
+        write_report(load_config(args.config), split)
+
+
+if __name__ == "__main__":
+    main()

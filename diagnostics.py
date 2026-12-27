@@ -4,10 +4,13 @@
 
 Probes
     trace       per-slot scale, direction and motion, paired with answer NLL after stopping at each budget
+    fork        set the coefficient of one transition to 0 or 1, then let the model recompute every later slot
     transition  replace the carry once, at transition 3 of 6, from one shared state and history
     gradient    answer-NLL gradients at every slot with and without the explicit skip, and local VJPs
     schedule    median length ratio per step on training examples, for the fixed_magnitude arm
     slots       loss of the last stage's own text with intact, swapped, random and no slot inputs, all of val
+
+With --missing, probes whose files are already complete are skipped.
 """
 
 import argparse
@@ -20,10 +23,11 @@ import torch
 from checkpoints import DEVICE, autocast, load_trained, rule_for
 from config import arm_stages, covers, is_pruned, load_config, run_dir, trained_budget, write_rows
 from data import SUBSET_SEED, collate, encode, load_records
-from evaluate import answer_nll, decode_rows, derangement, length_sorted
-from rollout import RULES, carry_vector, length_ratio, next_state
+from evaluate import answer_nll, decode_rows, derangement, length_sorted, replaced_inputs
+from rollout import RULES, effective_carry, length_ratio, next_state, step_alpha
 
 BRANCHES = ("coconut", "magnitude", "direction", "residual")
+FORKS = (1, 3, 5)  # transitions replaced by the fork probe
 
 
 def degrees(u, v):
@@ -32,22 +36,38 @@ def degrees(u, v):
     return torch.rad2deg(2 * torch.atan2((u - v).norm(dim=-1), (u + v).norm(dim=-1)))
 
 
-def slot_metrics(rule, epsilon, t, s, x, delta, x_next, s_next):
-    """Per-row measurements of slot t and its net update. x_next and s_next are None after the last slot."""
-    carry = carry_vector(rule.carry, s, x, t, rule.schedule)
-    u = carry / carry.norm(dim=-1, keepdim=True)
-    orthogonal = delta - u * (u * delta).sum(-1, keepdim=True)
+def relative_update(delta, carry):
+    """|D| / |b|, the same for the part of D orthogonal to b, and the cosine of D and b."""
+    length = carry.norm(dim=-1, keepdim=True).clamp_min(1e-12)
+    along = (delta * carry / length).sum(-1, keepdim=True)
+    r, q = delta.norm(dim=-1) / length[:, 0], (delta - along * carry / length).norm(dim=-1) / length[:, 0]
+    return r, q, along[:, 0] / delta.norm(dim=-1).clamp_min(1e-12)
+
+
+def slot_metrics(rule, epsilon, t, s, x, z, added, x_next, s_next):
+    """Per-row measurements of slot t and its net update. x_next and s_next are None after the last slot.
+
+    The columns ending in `_b` describe the transition t -> t + 1 against its effective carry b_t, so that
+    s_{t+1} = b_t + D_t. `q` is the older convention, whose carry for C is x_t without the position embedding.
+    """
+    delta = z - x - added
+    carry = effective_carry(rule.carry, s, x, t, rule.schedule, added, rule.gamma)
     out = {
         "rms_s": s.pow(2).mean(-1).sqrt(),
         "a": length_ratio(s, x)[:, 0],
         "cos_s_x": torch.cosine_similarity(s, x, dim=-1),
         "delta_norm": delta.norm(dim=-1),
-        "q": orthogonal.norm(dim=-1) / carry.norm(dim=-1),
+        "q": relative_update(delta, x if rule.carry == "x" else carry)[1],
         "epsilon_share": epsilon / s.pow(2).mean(-1),  # departure of N from exact scale invariance
     }
     if x_next is not None:
         out["read_turn_deg"] = degrees(x, x_next)  # what the model reads
         out["state_turn_deg"] = degrees(s, s_next)  # the raw state, without the gain
+        out["r_b"], out["q_b"], out["cos_b"] = relative_update(delta, carry)
+        out["rms_b"], out["rms_delta"] = (v.pow(2).mean(-1).sqrt() for v in (carry, delta))
+        alpha = step_alpha(rule.carry, t, rule.gamma)
+        if alpha is not None:
+            out["alpha"] = torch.full_like(out["rms_s"], alpha)
     return out
 
 
@@ -70,8 +90,8 @@ def trace(model, batch, cfg, rule):
     first = batch["prompt_mask"].sum(1)  # position of slot 1
     for t, (s, x, z) in enumerate(st.trace, start=1):
         s_next, x_next = st.trace[t][:2] if t < last else (None, None)
-        delta = z - x - model.backbone.added(first + t - 1)
-        columns = {k: v.tolist() for k, v in slot_metrics(rule, epsilon, t, s, x, delta, x_next, s_next).items()}
+        added = model.backbone.added(first + t - 1)
+        columns = {k: v.tolist() for k, v in slot_metrics(rule, epsilon, t, s, x, z, added, x_next, s_next).items()}
         for i, row in enumerate(rows):
             row.append({"t": t} | {k: v[i] for k, v in columns.items()})
             if t in nll:
@@ -98,6 +118,36 @@ def transition(model, tok, records, batch, cfg, rule, K, at=3):
         for i, row in enumerate(scored):
             extra = {"branch": name, "at": at, "nll": nll[i], "next_read_turn_deg": turn[i]}
             out[i].append(row | extra | {"next_read_change": change[i]})
+    return out
+
+
+@torch.no_grad()
+def live_forks(model, tok, records, batch, cfg, rule, K):
+    """Set alpha_t to 0 or 1 at one transition t, or leave it native, then finish the K slots with the native rule.
+
+    All branches of a transition share prompt, weights and the KV of slots 1..t, and compute every later slot anew.
+    The native branch must repeat the uninterrupted rollout, whose NLL and text are stored for comparison.
+    """
+    limit, out = cfg["max_new_tokens"]["answer"], [[] for _ in records]
+    whole = model.rollout(batch["prompt_ids"], batch["prompt_mask"], K, rule)
+    whole_nll = answer_nll(model, whole.fork(), batch).tolist()
+    whole_text = [r["text"] for r in decode_rows(model, tok, whole, records, limit)]
+    trunk = model.start(batch["prompt_ids"], batch["prompt_mask"])
+    for at in (t for t in FORKS if t < K):
+        if trunk.x is not None:
+            model.advance(trunk, rule)
+        model.continue_slots(trunk, at, rule)
+        reads = {}
+        for branch, first in (("native", rule), ("0", RULES["coconut"]), ("1", RULES["residual"])):
+            st = trunk.fork()
+            model.advance(st, first)
+            reads[branch] = model.read(st, rule)
+            model.continue_slots(st, K, rule)
+            nll, turn = answer_nll(model, st.fork(), batch).tolist(), degrees(reads["native"], reads[branch]).tolist()
+            for i, row in enumerate(decode_rows(model, tok, st, records, limit)):
+                row |= {"at": at, "branch": branch, "alpha": step_alpha(first.carry, at, first.gamma), "K": K, "nll": nll[i]}
+                row |= {"next_read_turn_deg": turn[i], "whole_nll": whole_nll[i], "whole_text": whole_text[i]}
+                out[i].append(row)
     return out
 
 
@@ -162,10 +212,11 @@ def length_schedule(model, batches, cfg, rule, K):
 
 
 @torch.no_grad()
-def slot_use(model, tok, items, cfg, rule, stage):
-    """Loss per question of the text this stage supervises, after four kinds of slot inputs.
+def slot_use(model, tok, items, cfg, rule, stage, controls=("swap", "noise", "none")):
+    """Loss per question of the text this stage supervises, after the run's own slots and after each control.
 
-    `swap` uses the inputs of another question, `noise` random directions of the same length.
+    `noise` gives every slot a random direction of the same length and `none` drops the slots. The other controls are
+    those of evaluate.replaced_inputs, for example `swap` with the inputs of another question.
     """
     marker_ids, K = model.backbone.marker_ids.tolist(), stage["latents"]
     order, donor = length_sorted(items), derangement(items)
@@ -179,10 +230,12 @@ def slot_use(model, tok, items, cfg, rule, stage):
             own[i] = torch.stack([x[row] for _, x, _ in st.trace])
     for group, batch in zip(groups, batches):
         intact = torch.stack([own[i] for i in group])  # (B, K, d)
+        other = torch.stack([own[donor[i]] for i in group])
         noise = torch.randn(intact.shape, generator=generator).to(intact)
         noise *= intact.norm(dim=-1, keepdim=True) / noise.norm(dim=-1, keepdim=True)
-        inputs = {"own": intact, "swap": torch.stack([own[donor[i]] for i in group]), "noise": noise, "none": None}
-        for name, x in inputs.items():
+        fixed = {"own": intact, "noise": noise, "none": None}
+        for name in ("own", *controls):
+            x = fixed[name] if name in fixed else replaced_inputs(name, intact, other)
             with autocast(cfg):
                 slots, given = (0, None) if x is None else (K, x.unbind(1))
                 st = model.rollout(batch["prompt_ids"], batch["prompt_mask"], slots, rule, given)
@@ -203,7 +256,7 @@ def missing_probes(cfg, arm, seed, probes):
     """Files of these probes that are absent or incomplete."""
     folder, missing = run_dir(cfg, arm, seed) / "diagnostics", []
     states, gradients = ([r["id"] for r in part] for part in probe_records(cfg))
-    for name, ids in (("trace", states), ("transition", states), ("gradient", gradients)):
+    for name, ids in (("trace", states), ("fork", states), ("transition", states), ("gradient", gradients)):
         if name in probes and not covers(folder / f"{name}.jsonl", ids):
             missing.append(f"{name}.jsonl")
     if "slots" in probes and not covers(folder / "slots.jsonl", [r["id"] for r in load_records(cfg["dataset"], "val")]):
@@ -220,13 +273,19 @@ def main():
     parser.add_argument("--config", required=True)
     parser.add_argument("--arm", required=True, choices=list(RULES))
     parser.add_argument("--seed", type=int, required=True)
-    probes = ["trace", "transition", "gradient", "schedule", "slots"]
+    probes = ["trace", "fork", "transition", "gradient", "schedule", "slots"]
     parser.add_argument("--probe", nargs="+", required=True, choices=probes)
+    parser.add_argument("--missing", action="store_true", help="skip probes that are already complete")
     args = parser.parse_args()
     cfg, arm, seed = load_config(args.config), args.arm, args.seed
     if is_pruned(run_dir(cfg, arm, seed)):
         missing = missing_probes(cfg, arm, seed, args.probe)
         sys.exit(f"weights were deleted, cannot create {missing}" if missing else 0)
+    if args.missing:
+        args.probe = [p for p in args.probe if missing_probes(cfg, arm, seed, [p])]
+        if not args.probe:
+            print("already complete")
+            return
     model, tok = load_trained(cfg, arm, seed)
     rule, K = rule_for(cfg, arm, seed), trained_budget(cfg, arm)
     marker_ids = model.backbone.marker_ids.tolist()
@@ -249,6 +308,13 @@ def main():
         gain = model.backbone.final_norm.weight.float()
         stats = {"rms": gain.pow(2).mean().sqrt(), "cv": gain.std() / gain.mean(), "min": gain.min(), "max": gain.max()}
         (folder / "final_gain.json").write_text(json.dumps({k: v.item() for k, v in stats.items()}, indent=2))
+
+    if "fork" in args.probe:
+        rows = []
+        for chunk, batch in batched(probe_set, 64):
+            with autocast(cfg):
+                rows += [row for example in live_forks(model, tok, chunk, batch, cfg, rule, K) for row in example]
+        write_rows(folder / "fork.jsonl", rows, **tags)
 
     if "transition" in args.probe:
         rows = []

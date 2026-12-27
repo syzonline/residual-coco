@@ -5,11 +5,14 @@
 Suites
     core      the arm's own rule at its trained budget (explicit CoT decoding for `warmup`)
     cross     other boundary rules at fixed weights, including the C/R two-by-two table
+    step_cross  the four rules between C and R at fixed weights, for each arm trained with one of them
     horizon   the arm's own rule at every inference budget in the config
     controls  position-preserving replacements: replay x_1, and inputs from a different question
     per_slot  the same slot by slot: another question's input in slot t only, or x_t repeated in every later slot
     refine    Wang et al. eq. 3 on the Coconut checkpoint; alpha is chosen on val and reused on test
-    cost      synchronized latency and memory, no diagnostic hooks
+    cost      synchronized latency and memory, no diagnostic hooks. Run it with nothing else on the GPU
+
+With --missing, conditions whose file already covers the split are skipped.
 """
 
 import argparse
@@ -30,6 +33,7 @@ CROSS = {
     "residual": ["coconut", "residual", "magnitude", "direction", "residual_first_short"],
     "magnitude": ["magnitude", "fixed_magnitude"],
 }
+STEP_ARMS = ("coconut", "residual", "residual_first", "residual_step_decay")  # alpha_t = 0, 1, 1[t = 1], gamma^(t-1)
 
 
 def length_sorted(items):
@@ -48,6 +52,12 @@ def derangement(items):
         a, b, c = order[-3:]
         donor[a], donor[b], donor[c] = b, c, a
     return donor
+
+
+def applies(control, K):
+    """swap_t needs a slot t, and hold_t a slot after t."""
+    kind, _, t = control.partition("_")
+    return int(t) <= K if kind == "swap" else int(t) < K
 
 
 def replaced_inputs(control, own, other):
@@ -147,6 +157,8 @@ def suite_conditions(cfg, arm, seed, split, suite):
         return [("core", own, K, None)]
     if suite == "cross":
         return [(f"rule_{name}", rule_for(cfg, name, seed), K, None) for name in CROSS.get(arm, [])]
+    if suite == "step_cross":
+        return [(f"rule_{name}", rule_for(cfg, name, seed), K, None) for name in STEP_ARMS if arm in STEP_ARMS]
     if suite == "horizon":
         return [(f"K{k}", own, k, None) for k in cfg["horizons"]]
     if suite == "controls":
@@ -212,13 +224,18 @@ def main():
     parser.add_argument("--arm", required=True, choices=list(RULES))
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--split", required=True, choices=["val", "test"])
-    suites = ["core", "cross", "horizon", "controls", "per_slot", "refine", "cost"]
+    suites = ["core", "cross", "step_cross", "horizon", "controls", "per_slot", "refine", "cost"]
     parser.add_argument("--suite", nargs="+", required=True, choices=suites)
+    parser.add_argument("--missing", action="store_true", help="skip conditions that are already complete")
     args = parser.parse_args()
     cfg, arm, seed = load_config(args.config), args.arm, args.seed
     if is_pruned(run_dir(cfg, arm, seed)):
         missing = missing_suites(cfg, arm, seed, args.split, args.suite)
         sys.exit(f"weights were deleted, cannot create {missing}" if missing else 0)
+    todo = missing_suites(cfg, arm, seed, args.split, args.suite) if args.missing else None
+    if todo == []:
+        print("already complete")
+        return
     model, tok = load_trained(cfg, arm, seed)
     records = load_records(cfg["dataset"], args.split)
     items = encode(records, tok)
@@ -226,14 +243,15 @@ def main():
     folder = run_dir(cfg, arm, seed) / "eval" / args.split
 
     for suite in args.suite:
-        if suite == "cost":
+        if suite == "cost" and (todo is None or "cost.json" in todo):
             rule, K = rule_for(cfg, arm, seed), trained_budget(cfg, arm)
             costs = [measure_cost(model, tok, items, cfg, rule, K, cot, size) for size in (1, 32)]
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "cost.json").write_text(json.dumps(costs, indent=2))
             print("cost", json.dumps(costs))
-            continue
         for name, rule, K, control in suite_conditions(cfg, arm, seed, args.split, suite):
+            if todo is not None and f"{name}.jsonl" not in todo:
+                continue
             rows = run_condition(model, tok, records, items, cfg, rule, K, control, cot)
             write_rows(folder / f"{name}.jsonl", rows, arm=arm, seed=seed, split=args.split, condition=name)
             print(name, json.dumps(summarize(rows)), flush=True)

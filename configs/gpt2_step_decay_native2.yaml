@@ -1,0 +1,11 @@
+# The same rows, removal schedule and updates as gpt2_step_decay with two slots in every stage. With a single transition
+# residual_first and residual_step_decay are the same function as residual, so only C and R are trained.
+inherit: gpt2_step_decay.yaml
+stages:
+  - {remove: 1, latents: 2, epochs: 1}
+  - {remove: 2, latents: 2, epochs: 1}
+  - {remove: 3, latents: 2, epochs: 1}
+  - {remove: all, latents: 2, epochs: 2}
+
+arms: [coconut, residual]
+primary: [residual, coconut]

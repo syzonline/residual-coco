@@ -1,14 +1,16 @@
 """Build, save and load one trained model. Shared by train.py, evaluate.py and diagnostics.py."""
 
 import json
+import os
 import platform
+import subprocess
 from dataclasses import replace
 
 import torch
 import transformers
 
 from backbone import load_backbone, load_tokenizer
-from config import find_model, run_dir
+from config import ROOT, arm_stages, find_model, run_dir
 from rollout import RULES, LatentReasoner
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
@@ -50,14 +52,50 @@ def rule_for(cfg, arm, seed):
     if arm == "fixed_magnitude":
         path = run_dir(cfg, "magnitude", seed) / "schedule.json"
         rule = replace(rule, schedule=tuple(json.loads(path.read_text())["median_a"]))
+    if arm == "residual_step_decay":
+        gamma = cfg.get("step_decay_gamma")
+        if gamma is None or not 0 <= gamma <= 1:
+            raise ValueError(f"{arm} needs step_decay_gamma between 0 and 1 in the config, got {gamma}")
+        rule = replace(rule, gamma=float(gamma))
     return rule
+
+
+def training_settings(cfg, arm):
+    """Every setting that decides what a run learns. The micro-batch only changes rounding, so it is left out."""
+    cfg = {"lr_decay": "cosine", "slot_input": "norm"} | cfg  # runs older than these two options
+    names = ["model", "tuning", "precision", "batch_size", "weight_decay", "warmup_frac", "lr_decay", "grad_clip"]
+    out = {k: cfg[k] for k in [*names, "dataset", "train_subset"]}
+    out |= {"lr": cfg["lr"][cfg["tuning"]], "curriculum": arm_stages(cfg, arm)}
+    if arm != "warmup":
+        out |= {"slot_input": cfg["slot_input"], "warmup_from": cfg.get("warmup_from") or cfg["name"]}
+    if arm == "residual_step_decay":
+        out["step_decay_gamma"] = cfg.get("step_decay_gamma")
+    return out
+
+
+def check_same_training(cfg, arm, seed):
+    """Stop if the run saved under this name was trained with other settings than the config now asks for."""
+    path = run_dir(cfg, arm, seed) / "run.json"
+    if path.exists():
+        saved, wanted = training_settings(json.loads(path.read_text())["config"], arm), training_settings(cfg, arm)
+        changed = {k: {"saved": saved[k], "config": wanted[k]} for k in wanted if saved[k] != wanted[k]}
+        if changed:
+            raise SystemExit(f"{path.parent} was trained with other settings: {changed}. Use a new config name.")
 
 
 def load_trained(cfg, arm, seed):
     """Selected checkpoint in eval mode."""
+    check_same_training(cfg, arm, seed)
     model, tok = build_model(cfg, arm, seed)
     load_weights(model, run_dir(cfg, arm, seed) / "best.pt")
     return model.eval().requires_grad_(False), tok
+
+
+def commit():
+    """Revision of the code, with a mark if tracked files were edited. None outside a git checkout."""
+    git = ["git", "-C", str(ROOT), "describe", "--always", "--abbrev=40", "--dirty", "--exclude=*"]
+    done = subprocess.run(git, capture_output=True, text=True)
+    return done.stdout.strip() or None
 
 
 def describe(cfg, model):
@@ -66,6 +104,8 @@ def describe(cfg, model):
     gain = model.backbone.final_norm.weight
     return {
         "config": cfg,
+        "commit": commit(),
+        "gpu_slots": os.environ.get("GPUS"),  # "0,0" means that two jobs shared GPU 0
         "model_path": str(find_model(cfg["model"])),
         "trainable_parameters": trainable,
         "total_parameters": sum(p.numel() for p in model.parameters()),

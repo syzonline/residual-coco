@@ -40,15 +40,48 @@ def carry_vector(name, s, x, t, schedule=()):
     raise ValueError(name)
 
 
-def next_state(name, s, x, z, t, schedule=(), added=0.0):
-    """s_{t+1} in FP32. Coconut returns z itself, so it matches plain feedback bit for bit.
+def step_alpha(name, t, gamma=0.5):
+    """alpha_t: 0 is Coconut's update after slot t, 1 is Residual Coconut's. It depends on the 1-based slot index alone.
 
+    None for the other carries, which do not lie between the two.
+    """
+    if name == "x":
+        return 0.0
+    if name == "s":
+        return 1.0
+    if name == "s_first":  # Residual Coconut after slot 1, Coconut afterwards
+        return float(t == 1)
+    if name == "s_decay":
+        return 1.0 if t == 1 else float(gamma) ** (t - 1)
+    return None
+
+
+def next_state(name, s, x, z, t, schedule=(), added=0.0, gamma=0.5):
+    """s_{t+1} in FP32, (1 - alpha_t) z_t + alpha_t (s_t + D_t) for the rules between C and R.
+
+    alpha_t = 0 returns z itself, so it matches plain feedback bit for bit. alpha_t = 1 takes R's own path.
     `added` is what the backbone adds to x before its first block (GPT-2's position embedding, else 0).
     """
     s, x, z = s.float(), x.float(), z.float()
-    if name == "x":
+    alpha = step_alpha(name, t, gamma)
+    if alpha == 0.0:
         return z
-    return carry_vector(name, s, x, t, schedule) + (z - x - added)
+    if alpha is None:
+        return carry_vector(name, s, x, t, schedule) + (z - x - added)
+    if alpha == 1.0:
+        return s + (z - x - added)
+    return z + alpha * (s - x - added)
+
+
+def effective_carry(name, s, x, t, schedule=(), added=0.0, gamma=0.5):
+    """b_t with s_{t+1} = b_t + D_t exactly: (1 - alpha_t)(x_t + p_t) + alpha_t s_t between C and R.
+
+    For C this includes the position embedding p_t, which carry_vector leaves out.
+    """
+    alpha = step_alpha(name, t, gamma)
+    if alpha is None:
+        return carry_vector(name, s, x, t, schedule)
+    return (1 - alpha) * (x + added) + alpha * s
 
 
 @dataclass(frozen=True)
@@ -59,6 +92,11 @@ class Rule:
     read: str = "norm"  # norm | pause | gate | refine
     alpha: float = 0.0  # refine only
     schedule: tuple = ()  # x_scheduled only
+    gamma: float = 0.5  # s_decay only, set by step_decay_gamma in the config
+
+    def alphas(self, K):
+        """Coefficients of the K - 1 transitions between K slots. None if the state is never read."""
+        return None if self.read == "pause" else [step_alpha(self.carry, t, self.gamma) for t in range(1, K)]
 
 
 RULES = {
@@ -69,6 +107,8 @@ RULES = {
     "residual_stopgrad": Rule("s_stopgrad"),
     "fixed_magnitude": Rule("x_scheduled"),
     "residual_first_short": Rule("s_first_short"),
+    "residual_first": Rule("s_first"),
+    "residual_step_decay": Rule("s_decay"),
     "pause": Rule(read="pause"),
     "agclr": Rule(read="gate"),
     "direct": Rule(),  # same curriculum with zero slots, so the rule is never used
@@ -165,7 +205,7 @@ class LatentReasoner(nn.Module):
     def advance(self, st, rule):
         """Transition from slot st.t to slot st.t + 1."""
         added = self.backbone.added(st.pos - 1)  # st.pos is already past the slot that was just consumed
-        st.s = next_state(rule.carry, st.s, st.x, st.z, st.t, rule.schedule, added)
+        st.s = next_state(rule.carry, st.s, st.x, st.z, st.t, rule.schedule, added, rule.gamma)
         st.t += 1
 
     def continue_slots(self, st, K, rule, inputs=None, record=False):

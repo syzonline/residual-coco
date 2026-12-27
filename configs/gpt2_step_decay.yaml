@@ -1,0 +1,9 @@
+# Residual update that fades across the latent transitions, GPT-2 small. Specified in 01-Residual-Coconut-Step-Decay.md.
+# Run with scripts/run_step_decay.sh and report with analyze_step_decay.py.
+inherit: gpt2_main.yaml
+seeds: [17, 29, 43]
+step_decay_gamma: 0.5        # transition after slot t: 0.5 ** (t - 1), so 1, 0.5, 0.25, 0.125, 0.0625 at six slots
+horizons: [0, 1, 2, 4, 6, 8, 12]
+
+arms: [coconut, residual, residual_first, residual_step_decay, pause, direct]
+primary: [residual_step_decay, coconut]  # prespecified: exact match on the test set at the trained number of slots

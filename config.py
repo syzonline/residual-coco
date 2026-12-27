@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent
 WORKSPACE = Path(os.environ.get("RC_WORKSPACE", ROOT / "workspace"))
 RECORDS = WORKSPACE / "records"
 RUNS = WORKSPACE / "runs"
-RESULTS = ROOT / "results"
+RESULTS = Path(os.environ.get("RC_RESULTS", ROOT / "results"))
 
 # kind -> (environment override, shared cluster root, workspace folder)
 _ROOTS = {
@@ -80,9 +80,12 @@ def trained_budget(cfg, arm):
 
 
 def write_rows(path, rows, **tags):
+    """Written under a temporary name first, so an interrupted job leaves no half file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as f:
+    tmp = path.with_suffix(".tmp")
+    with open(tmp, "w") as f:
         f.writelines(json.dumps({**tags, **row}) + "\n" for row in rows)
+    tmp.rename(path)
 
 
 def read_rows(path):

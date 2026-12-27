@@ -11,18 +11,20 @@ import csv
 import gzip
 import json
 from collections import defaultdict
+from functools import lru_cache
 
 import numpy as np
 
 from config import RESULTS, RUNS, load_config, read_rows, run_dir, trained_budget
 
 ORDER = [
-    "warmup", "direct", "pause", "coconut", "residual", "agclr", "magnitude", "direction",
+    "warmup", "direct", "pause", "coconut", "residual", "residual_first", "residual_step_decay", "agclr", "magnitude", "direction",
     "residual_stopgrad", "fixed_magnitude", "residual_first_short",
 ]
 NAMES = {
     "warmup": "Explicit CoT (warm-up)", "direct": "No latent slots", "pause": "Pause as thought",
     "coconut": "C Coconut", "residual": "R Residual Coconut", "agclr": "AGCLR (adapted)",
+    "residual_first": "First, R after slot 1 only", "residual_step_decay": "StepDecay, R fading by slot",
     "magnitude": "M restore magnitude", "direction": "D restore direction",
     "residual_stopgrad": "R, skip gradient stopped", "fixed_magnitude": "M, fixed schedule",
     "residual_first_short": "R, first carry shortened",
@@ -54,22 +56,32 @@ class Runs:
         return np.unique([rows[i]["source_id"] for i in sorted(rows)], return_inverse=True)[1]
 
 
+@lru_cache(maxsize=8)
+def resamples(groups, draws):
+    """How often each source question is drawn. The same draws serve every quantity."""
+    return np.random.default_rng(2026).multinomial(groups, np.full(groups, 1 / groups), size=draws)
+
+
 def bootstrap(per_question, clusters, draws=10000):
     """95% interval of a mean, resampling source questions. Conditional on the fitted models."""
     groups = clusters.max() + 1
     totals, sizes = np.bincount(clusters, per_question, groups), np.bincount(clusters, minlength=groups)
-    weights = np.random.default_rng(2026).multinomial(groups, np.full(groups, 1 / groups), size=draws)
+    weights = resamples(groups, draws)
     return np.percentile(weights @ totals / (weights @ sizes), [2.5, 97.5])
 
 
-def contrast(runs, terms):
-    """Seed-averaged paired difference in percentage points. terms = [(weight, arm, condition), ...]."""
+def contrast(runs, terms, key="correct", keep=slice(None)):
+    """Seed-averaged paired difference, in percentage points for `correct`. terms = [(weight, arm, condition), ...].
+
+    `keep` restricts it to some questions, given as a mask over the sorted ids.
+    """
     cells = [(arm, cond) for _, arm, cond in terms]
     seeds = runs.seeds(*cells)
     if not seeds:
         return None
-    diff = 100 * sum(w * runs.values(arm, cond, seeds) for w, arm, cond in terms)
-    low, high = bootstrap(diff.mean(1), runs.clusters(*cells[0], seeds[0]))
+    diff = (100 if key == "correct" else 1) * sum(w * runs.values(arm, cond, seeds, key) for w, arm, cond in terms)[keep]
+    clusters = np.unique(runs.clusters(*cells[0], seeds[0])[keep], return_inverse=True)[1]
+    low, high = bootstrap(diff.mean(1), clusters)
     per_seed = diff.mean(0)
     return {
         "seeds": len(seeds),
@@ -349,6 +361,8 @@ def main():
     parser.add_argument("--split", default="test", choices=["val", "test"])
     args = parser.parse_args()
     cfg = load_config(args.config)
+    if "primary" in cfg:  # its first contrast is not R - C
+        raise SystemExit(f"{cfg['name']} has its own report: python analyze_step_decay.py --config {args.config}")
     runs = Runs(cfg, args.split)
     if not runs.rows:
         raise SystemExit(f"No {args.split} predictions under {RUNS / cfg['name']}. Run evaluate.py first.")
