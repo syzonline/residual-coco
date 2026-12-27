@@ -1,0 +1,5 @@
+arm,trained,EM at 2 slots,EM at 4 slots,EM at 6 slots,EM with x2 held,verdicts that changed at 6 slots
+C,before this study,10.0,19.8,23.2,7.0,
+C,in this study,13.200000000000001,21.6,26.200000000000003,8.799999999999999,69 of 500
+R,before this study,18.6,21.0,21.8,18.4,
+R,in this study,18.0,21.8,23.200000000000003,16.6,65 of 500

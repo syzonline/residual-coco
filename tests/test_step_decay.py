@@ -269,7 +269,7 @@ def test_train_resume_evaluate_fork_and_report(tiny_config, monkeypatch, capsys)
     assert table["StepDecay"]["seeds"] == "1" and table["C"]["seeds"] == "0" and table["C"]["EM %"] == ""
     report = (out / "report.md").read_text()
     assert "| C | pending |" in report and "| primary | StepDecay − C | 0 |" in report
-    assert "| the carry |" in report and "| result of step |" in report
+    assert all(part in report for part in ("| the carry |", "| result of step |", "| gain after slot 2 |", "| arm | stage 1 |"))
     with gzip.open(out / "predictions.jsonl.gz", "rt") as f:
         rows = [json.loads(line) for line in f]
     swapped = next(r for r in rows if r["intervention"] == "swap_4")

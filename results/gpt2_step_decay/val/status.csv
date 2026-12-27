@@ -1,0 +1,8 @@
+arm,seed 17,seed 29,seed 43
+Explicit CoT,done,done,done
+C,done,done,done
+R,done,done,done
+First,done,done,done
+StepDecay,done,done,done
+Pause,done,done,done
+Direct,done,done,done

@@ -1,0 +1,7 @@
+first / second,seeds,both wrong at 2,first corrects,second corrects,both right at 2,first keeps,second keeps
+StepDecay / C,3,1233,159,182,102,89,82
+StepDecay / R,3,1161,113,87,115,102,106
+First / C,3,1236,176,180,101,93,86
+First / R,3,1161,127,85,111,102,102
+StepDecay / First,3,1247,161,173,97,85,85
+R / C,3,1161,90,132,130,115,104

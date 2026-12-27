@@ -108,6 +108,19 @@ def late_rows(runs, K):
     return out
 
 
+def gap_rows(runs, K):
+    """Two arms after the same number of slots, and how much more one of them gains from the slots after the second."""
+    out = []
+    for a, b in dict.fromkeys([tuple(runs.cfg["primary"]), *SECONDARY, (C, "pause"), (DECAY, "pause"), (R, "pause")]):
+        if {a, b} <= set(runs.cfg["arms"]):
+            terms = {f"at {k} slots": [(1, a, f"K{k}"), (-1, b, f"K{k}")] for k in (2, 4, K)}
+            terms["gain after slot 2"] = terms[f"at {K} slots"] + [(-w, arm, cond) for w, arm, cond in terms["at 2 slots"]]
+            found = {label: difference(runs, part) for label, part in terms.items()}
+            out.append({"difference": f"{SHORT[a]} − {SHORT[b]}"}
+                       | {label: f"{d['EM, pp']:+.2f} {d['95% CI']}" if d else "pending" for label, d in found.items()})
+    return out
+
+
 def flow_rows(runs, K):
     """What happens to each answer between 2 and K slots. Counts are question-seed pairs."""
     out = []
@@ -275,6 +288,16 @@ def stage_rows(cfg):
     return sorted(out, key=lambda r: -r["after stage"])
 
 
+def loss_rows(cfg):
+    """Validation loss after the last epoch of every stage, one value per seed."""
+    out = []
+    for arm in cfg["arms"]:
+        logs = [run_dir(cfg, arm, s) / "log.jsonl" for s in cfg["seeds"]]
+        ends = [{r["stage"]: r["val_loss"] for r in read_rows(f) if "val_loss" in r} for f in logs if f.exists()]
+        out.append({"arm": SHORT[arm]} | {f"stage {n}": " / ".join(f"{e[n]:.4f}" for e in ends if n in e) for n in range(1, len(arm_stages(cfg, arm)) + 1)})
+    return out
+
+
 def step_rows(runs, steps):
     """Exploratory: EM and the primary difference by the number of reference steps."""
     out, (a, b) = [], runs.cfg["primary"]
@@ -398,26 +421,21 @@ LINE = dict(linewidth=2, markersize=6, markeredgecolor="white", markeredgewidth=
 def horizon_figure(runs, K, path):
     """EM by number of slots before answering. Thin vertical lines span the seeds, slightly shifted per arm."""
     fig, (ax,) = new_axes(1, (7.6, 4.2))
-    ends, arms = [], [a for a in STYLE if a in runs.cfg["arms"]]
+    arms = [a for a in STYLE if a in runs.cfg["arms"]]
     for number, arm in enumerate(arms):
         points = [(k, 100 * runs.values(arm, f"K{k}", s).mean(0)) for k in runs.cfg["horizons"] if (s := runs.seeds((arm, f"K{k}")))]
         if points:
             x, y = [k + 0.09 * (number - (len(arms) - 1) / 2) for k, _ in points], [v.mean() for _, v in points]
             ax.vlines(x, [v.min() for _, v in points], [v.max() for _, v in points], color=STYLE[arm]["color"], linewidth=1.3, alpha=0.7)
             ax.plot(x, y, label=SHORT[arm], **STYLE[arm], **LINE)
-            ends.append([y[-1], SHORT[arm]])
     if "direct" in runs.cfg["arms"] and (seeds := runs.seeds(("direct", "core"))):
         level, right = 100 * runs.values("direct", "core", seeds).mean(), max(runs.cfg["horizons"])
-        ax.plot([0, right], [level, level], color=MUTED, linewidth=1, linestyle=(0, (1, 2)))
-        ends.append([level, "Direct (no slots)"])
+        ax.plot([0, right], [level, level], color=MUTED, linewidth=1, linestyle=(0, (1, 2)), label="Direct (no slots)")
     ax.set_ylim(0, None)
-    gap, last = 0.045 * ax.get_ylim()[1], -np.inf  # keep the line-end labels apart
-    for y, name in sorted(ends):
-        last = max(y, last + gap)
-        ax.annotate(name, (max(runs.cfg["horizons"]) + 0.45, last), va="center", fontsize=9, color=INK, annotation_clip=False)
     ax.axvspan(K, max(runs.cfg["horizons"]), color=GRID, alpha=0.35, lw=0)
     ax.annotate(f"beyond the {K} trained slots", (K, 0), xycoords=("data", "axes fraction"), xytext=(4, 5), textcoords="offset points", fontsize=8, color=MUTED)
     ax.set(title=f"Exact match by slots used before answering, {runs.split} (%)", xlabel="latent slots", xticks=runs.cfg["horizons"])
+    fig.legend(*ax.get_legend_handles_labels(), loc="outside upper left", ncols=6, frameon=False, fontsize=9)
     fig.savefig(path, dpi=180)
 
 
@@ -485,6 +503,8 @@ def write_report(cfg, split):
     if K > 2:
         add("late_slots", "Do the later slots help?", late_rows(runs, K), f"G_late is EM at {K} slots minus EM at 2. H_2 is EM at {K} slots minus EM "
             f"when slots 3 to {K} repeat the input of slot 2. No model here was trained to stop at 2 slots, and stopping early moves the end marker.")
+        add("gaps", "Differences between arms by slots used (EM, points)", gap_rows(runs, K), "Differences are paired. A large gain after slot 2 can also "
+            "come from a poor answer at 2 slots, so read it next to that column.")
         add("flow", f"Answers that change between 2 and {K} slots", flow_rows(runs, K))
         add("shared", "The same, where two arms agree at 2 slots", shared_rows(runs, K), "Selected on model output, so descriptive only.")
     add("horizons", "Exact match by slots used (%)", horizon_rows(runs, K), f"Budgets above {K} are extrapolation.")
@@ -508,7 +528,10 @@ def write_report(cfg, split):
         add("mechanism", "Scale and motion of each transition (medians)", short, "Effective carry b = (1 − alpha)(x + p) + alpha s, so that the next state "
             "is b + D. For C this includes the position embedding p, unlike `q` in the older reports. Quartiles are in mechanism.csv.", full)
         if not hidden:
-            add("stage_slots", "Slot dependence during the curriculum (nats per question)", stage_rows(cfg), "Loss of the text that the stage still writes out.")
+            add("stage_slots", "Slot dependence during the curriculum (nats per question)", stage_rows(cfg),
+                "Loss of the text that the stage still writes out.")
+        add("stage_losses", "Validation loss after each stage (nats per token)", loss_rows(cfg), "One value per seed. In a stage with two slots R, First and "
+            "StepDecay are the same function, so their spread there shows how much a second training run changes on its own.")
     add("reference_steps", "By number of reference steps (exploratory)", step_rows(runs, np.array([steps[i] for i in sorted(steps)])),
         "The number of written steps is not a measure of the reasoning a question needs.")
     if cfg["name"] == "gpt2_step_decay_native2":

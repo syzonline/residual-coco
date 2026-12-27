@@ -4,7 +4,9 @@ Does carrying the raw, unnormalized state from one latent slot to the next impro
 what crosses the boundary between consecutive latent slots, and runs the interventions needed to explain any difference. "Residual Coconut" is a working
 name, not a priority claim.
 
-- **Current study: step decay on GPT-2.** The first transition uses the full residual update, later ones fade back to plain Coconut. See below.
+- **Current study: step decay on GPT-2** (main part finished). The first transition uses the full residual update, later ones fade back to plain Coconut.
+  This does not improve Coconut: −0.7 points [−1.9, 0.4] on the test set over three seeds. The full residual is 1.7 points worse [−2.9, −0.4]. Results and
+  analysis: [results/gpt2_step_decay/SUMMARY.md](results/gpt2_step_decay/SUMMARY.md). A follow-up with older slots hidden is running, see below.
 - **Earlier study: Coconut against Residual Coconut** (finished). No gain on GPT-2 (one seed, −1.4 points [−4.8, 2.0]) and no test of the rule on
   Qwen2.5-0.5B, whose models ignore their latent slots. Results, settings and analysis are in [results/SUMMARY.md](results/SUMMARY.md).
 
