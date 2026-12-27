@@ -265,13 +265,24 @@ def cost_rows(cfg, split):
     return out
 
 
-def archive_rows():
-    """The earlier pair, trained before this study. It is context and never enters a contrast here."""
+def archive_rows(runs):
+    """The earlier C and R of seed 17 next to the same two runs of this study. Context only: they never enter a contrast.
+
+    Data order and settings are the same, so the changed verdicts show what training a second time does on its own.
+    """
     with open(ROOT / "results" / "tables" / "accuracy.csv") as f:
         rows = {(r["arm"], r["condition"]): float(r["em_pct"]) for r in csv.DictReader(f)
                 if r["study"] == "gpt2_main" and r["split"] == "val"}
     names = {"K2": "EM at 2 slots", "K4": "EM at 4 slots", "core": "EM at 6 slots", "hold_2": "EM with x2 held"}
-    return [{"archived run": f"gpt2_main {SHORT[arm]}, seed 17"} | {label: rows[arm, cond] for cond, label in names.items()} for arm in (C, R)]
+    out, old = [], Runs(load_config(ROOT / "configs" / "gpt2_main.yaml"), runs.split)
+    for arm in (C, R):
+        out.append({"arm": SHORT[arm], "trained": "before this study"} | {label: rows[arm, cond] for cond, label in names.items()})
+        if all((arm, 17, cond) in runs.rows for cond in names):
+            out.append({"arm": SHORT[arm], "trained": "in this study"} | {label: 100 * float(runs.values(arm, c, [17]).mean()) for c, label in names.items()})
+            if (arm, 17, "core") in old.rows:
+                changed = old.values(arm, "core", [17]) != runs.values(arm, "core", [17])
+                out[-1]["verdicts that changed at 6 slots"] = f"{int(changed.sum())} of {len(changed)}"
+    return out
 
 
 def native_rows(runs):
@@ -347,7 +358,7 @@ def horizon_figure(runs, K, path):
         last = max(y, last + gap)
         ax.annotate(name, (max(runs.cfg["horizons"]) + 0.45, last), va="center", fontsize=9, color=INK, annotation_clip=False)
     ax.axvspan(K, max(runs.cfg["horizons"]), color=GRID, alpha=0.35, lw=0)
-    ax.annotate(f"beyond the {K} trained slots", (K, 1), xycoords=("data", "axes fraction"), xytext=(4, -11), textcoords="offset points", fontsize=8, color=MUTED)
+    ax.annotate(f"beyond the {K} trained slots", (K, 0), xycoords=("data", "axes fraction"), xytext=(4, 5), textcoords="offset points", fontsize=8, color=MUTED)
     ax.set(title=f"Exact match by slots used before answering, {runs.split} (%)", xlabel="latent slots", xticks=runs.cfg["horizons"])
     fig.savefig(path, dpi=180)
 
@@ -369,8 +380,6 @@ def late_figure(runs, K, path):
             for ax, metric in zip(axes, ("read_turn_deg", "r_b")):
                 x = float(np.median([np.mean([r[metric] for r in rows]) for rows in own.values()]))
                 ax.plot(x, rate, label=SHORT[arm] if number == 0 else None, **{**STYLE[arm], **small})
-                if number == len(seeds) - 1:
-                    ax.annotate(SHORT[arm], (x, rate), xytext=(7, 4), textcoords="offset points", fontsize=8.5, color=INK)
             pairs += [(np.mean([r["read_turn_deg"] for r in own[i]]), late[i]["correct"]) for i in wrong if i in own]
         if len(pairs) >= 9:
             thirds = np.array_split(np.array(sorted(pairs), float), 3)
@@ -382,8 +391,6 @@ def late_figure(runs, K, path):
     axes[1].xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
     axes[1].xaxis.set_minor_formatter(NullFormatter())
     axes[2].set(title="Within an arm: thirds of the questions by turn", xlabel="mean turn of each third (deg)")
-    for ax in axes[:2]:
-        ax.margins(x=0.2)  # room for the labels
     axes[0].set_ylim(0, None)
     fig.legend(*axes[0].get_legend_handles_labels(), loc="outside upper left", ncols=4, frameon=False, fontsize=9)
     fig.savefig(path, dpi=180)
@@ -440,7 +447,8 @@ def write_report(cfg, split):
     add("cost", "Training and inference cost", cost_rows(cfg, split), "Training hours are wall time. `0,0,0,0` means that four runs shared the GPU, so "
         "compare hours only between equal settings and on the same GPU. Inference was timed with nothing else running.")
     if split == "val" and cfg["name"] == "gpt2_step_decay" and (ROOT / "results" / "tables" / "accuracy.csv").exists():
-        add("archive", "Archived pair, for context", archive_rows(), "Trained before this study and kept apart from it.")
+        add("archive", "Seed 17 trained twice, for context", archive_rows(runs), "The earlier pair is kept apart from this study. Data order and "
+            "settings are the same, so the changed verdicts show what training a second time does on its own. The intervals above do not include that.")
     if any(runs.seeds((arm, "K0")) for arm in STEP_ARMS):
         horizon_figure(runs, K, out / "horizons.png")
         sections.append("![Exact match by slots used](horizons.png)\n")

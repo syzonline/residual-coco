@@ -1,7 +1,8 @@
 # Step decay on GPT-2: design note
 
-Written on 2026-12-26, before any arm of this study was trained. The choice of hardware was added when a second server became available, also before
-any arm was trained. The full specification is
+Written on 2026-12-26, before any arm of this study was trained. The split between two servers was added when the second one became available, also
+before any arm was trained. Only the choice to train the seed-43 pair of the two-slot study on the 4090 came later, a few minutes after the first runs had
+started and before any of them had a result. The full specification is
 [01-Residual-Coconut-Step-Decay.md](../../01-Residual-Coconut-Step-Decay.md). Base revision: `965f453d017ae6e7c5e6fe09364a3b3dfce8ecb1`, the
 one the brief was written against, so nothing had to be reconciled.
 
