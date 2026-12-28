@@ -6,9 +6,9 @@ name, not a priority claim.
 
 **It does not, in the setting tested here.** The root cause, the evidence and what can be concluded from it are in [results/SUMMARY.md](results/SUMMARY.md).
 
-- **Current study: step decay on GPT-2** (main part finished). The first transition uses the full residual update, later ones fade back to plain Coconut.
-  This does not improve Coconut: −0.7 points [−1.9, 0.4] on the test set over three seeds. The full residual is 1.7 points worse [−2.9, −0.4]. A follow-up
-  with older slots hidden is running, see below.
+- **Current study: step decay on GPT-2** (finished). The first transition uses the full residual update, later ones fade back to plain Coconut.
+  This does not improve Coconut: −0.7 points [−1.9, 0.4] on the test set over three seeds. The full residual is 1.7 points worse [−2.9, −0.4]. It does not
+  help with older slots hidden either, when the state is the only link between slots: −0.9 points [−2.3, 0.4], two seeds.
 - **Earlier study: Coconut against Residual Coconut** (finished). No gain on GPT-2 (one seed, −1.4 points [−4.8, 2.0]) and no test of the rule on
   Qwen2.5-0.5B, whose models ignore their latent slots. Its results are no longer in the checkout and stay in git: `git show 965f453:results/SUMMARY.md`.
 

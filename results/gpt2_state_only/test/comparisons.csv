@@ -1,0 +1,2 @@
+role,difference,seeds,"EM, pp",95% CI,per seed,seed SD,95% CI over seeds,only first right,only second right,answer NLL,NLL 95% CI
+primary,R − C,2,-0.9476876421531464,"[-2.3, 0.4]",-0.7 / -1.2,0.37526516059938075,,157,182,0.061533169308704755,"[0.00, 0.12]"
