@@ -186,7 +186,8 @@ over Pause, while written steps score 10 points more. What the later slots compu
 - **Runs.** GPT-2 small, all 385,620 training rows, 30,130 updates per run after a shared warm-up, seeds 17, 29 and 43. Epochs were chosen on validation, and the test set was
   scored after all runs of a study had finished. The main runs and the pairs with older slots hidden used one RTX 4090 in BF16, the two-slot pairs a Tesla V100S in FP32.
 - **Noise.** Training C and R of seed 17 a second time changes 13 to 14% of their verdicts, about as many as changing the rule.
-- **Rebuild.** `bash scripts/run_step_decay.sh report` writes every table and figure from saved rows. More commands are in the [README](../README.md).
+- **Rebuild.** `bash scripts/run_step_decay.sh report` writes every table and figure from saved rows. The rows are now in an archive on both servers, and the weights are deleted, see the
+  [README](../README.md).
 
 | Path | Content |
 |---|---|

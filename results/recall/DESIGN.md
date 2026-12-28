@@ -57,4 +57,31 @@ Only shared training conditions may change, for every arm, based on validation d
 
 ### Changes after the first run
 
-None so far.
+All of them were decided on 2026-12-28 on validation data, before any test document was scored.
+
+**1. A shared start for the two synthetic tasks.** With the recipe above, the one-vector arms stay at the floor. At seed 17 and K=6 the mean over N=2, 4, 8, 16 is 22.7 for C, 23.5 for R and 23.2 for StepDecay, and every load sits at 1/N. The [pilot report](static_pretrained/val/report.md) has the details. The checks that the brief asks for pass:
+
+- One record: 100% for every arm, so the copy through one vector works.
+- Direct: 100% at every load, so the labels and the reader work.
+- Cued questions: 100%, so one vector can hold any single record of the document.
+- Without a cue, 91 to 99% of the answers are values of the right document. The vector holds the set of values, but not which value belongs to which key.
+
+The edit task shows the same after one epoch, where I stopped it: 80 to 86% of the edited facts are right, 3% of the kept ones, and at most 0.3% of the documents have both.
+
+Trials with one slot, where all carry rules are the same model (seed 17, recall in percent):
+
+| Training condition | Updates | N=2 | N=4 |
+|---|---|---|---|
+| N=1 to 4, all keys, learning rate 1e-4 | 1,000 | 50 | 25 |
+| The same with 3e-4 | 2,500 | 50 | 25 |
+| N=2 only, all keys, 256 documents per batch | 750 | 55 | 20 |
+| The same with 16 keys | 500 | 51 | 28 |
+| N=2 only, all keys, two vectors instead of one | 2,500 | 54 | 27 |
+| N=1 and 2, with extra questions about keys that are not in the document | 4,000 | 86 | 21 |
+| N=2 with 2 keys at first, doubled whenever it is learned, then N=4 | 4,750 | 99 | 95 |
+
+So the obstacle is learning to bind, not the size of the memory. The last condition became [recall/warmup.py](../../recall/warmup.py): one slot, one vector, learning rate 3e-4, 256 documents per batch, and a key pool that grows from 2 to 4,096 before the loads 4, 8 and 16 join one by one. There is one such run per seed. Every arm under every access condition continues from its last weights with the recipe above and on the original grid of loads and budgets.
+
+What this changes in the reading: the arms no longer have to discover binding. They have to keep, move or update a state that already holds several records. The start is trained with the same reader and the same first state as C, R, StepDecay, First and Identity. Arms with another kind of memory (`slot_kv`, RMT, Gist) also start from it, but it was not made for them.
+
+**2. Micro-batches of natural text** are now also limited by their padded length. This changes memory use only.

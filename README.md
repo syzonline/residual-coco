@@ -4,15 +4,56 @@ Does carrying the raw, unnormalized state from one latent slot to the next impro
 what crosses the boundary between consecutive latent slots, and runs the interventions needed to explain any difference. "Residual Coconut" is a working
 name, not a priority claim.
 
-**It does not, in the setting tested here.** The root cause, the evidence and what can be concluded from it are in [results/SUMMARY.md](results/SUMMARY.md).
+**It does not on GSM8K, in the setting tested here.** The root cause, the evidence and what can be concluded from it are in [results/SUMMARY.md](results/SUMMARY.md).
 
-- **Current study: step decay on GPT-2** (finished). The first transition uses the full residual update, later ones fade back to plain Coconut.
+- **Current study: restricted recall** (running). Does the carry help when the source text is gone and the question comes last, so that the state has to
+  hold the facts? Specification: [02-Residual-Coconut-Restricted-Recall.md](02-Residual-Coconut-Restricted-Recall.md). Design, predictions and every
+  change of the recipe: [results/recall/DESIGN.md](results/recall/DESIGN.md).
+- **Study 1: step decay on GPT-2** (finished). The first transition uses the full residual update, later ones fade back to plain Coconut.
   This does not improve Coconut: −0.7 points [−1.9, 0.4] on the test set over three seeds. The full residual is 1.7 points worse [−2.9, −0.4]. It does not
   help with older slots hidden either, when the state is the only link between slots: −0.9 points [−2.3, 0.4], two seeds.
 - **Earlier study: Coconut against Residual Coconut** (finished). No gain on GPT-2 (one seed, −1.4 points [−4.8, 2.0]) and no test of the rule on
   Qwen2.5-0.5B, whose models ignore their latent slots. Its results are no longer in the checkout and stay in git: `git show 965f453:results/SUMMARY.md`.
 
-## Current study: step decay
+## Current study: restricted recall
+
+A document is written into a memory, optional events update it, and only then the question arrives. The access condition decides what the reader gets:
+
+| `--access` | Reader gets | Arms (`--arm`) |
+|---|---|---|
+| `state` | one vector, 768 numbers | `coconut`, `residual`, `residual_step_decay`, `residual_first`, `identity` |
+| `slot_kv` | keys and values of the K slots in every layer | the same rules, `pause`, `gist` |
+| `vectors` | K final hidden vectors of learned write tokens (RMT) | `rmt` |
+| `full` | everything, as in the original Coconut | the same rules, `pause`, `direct`, `question_only` |
+
+| Config | Task |
+|---|---|
+| `recall_static` | N random key-value records, one is asked for |
+| `recall_edits` | one record is overwritten between two slots, another one has to survive |
+| `recall_short_squad`, `recall_short_squad_d2`, `recall_squad_paragraph` | SQuAD questions about one sentence, three sentences or a paragraph |
+| `recall_static_pretrained` | the pilot: `recall_static` without the shared warm-up |
+
+```bash
+bash scripts/setup_env.sh && source .venv/bin/activate
+bash scripts/prepare_models.sh gpt2
+bash scripts/run_recall.sh prepare-synthetic
+python -m pytest -q tests                                            # CPU only
+GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh start             # the shared warm-up of the synthetic tasks, one run per seed
+GPUS=0 SEEDS="17" bash scripts/run_recall.sh access                  # delayed recall, every arm and access condition
+GPUS=0 SEEDS="17" bash scripts/run_recall.sh edits                   # timed edits
+bash scripts/run_recall.sh prepare-text                              # downloads SQuAD and the counterfactual pairs
+GPUS=0 SEEDS="17" bash scripts/run_recall.sh text
+GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh confirm           # the core arms at every seed, then the test set
+bash scripts/run_recall.sh report                                    # tables and figures from saved predictions, no GPU
+```
+
+- One run is `python -m recall.train --config … --access … --arm … --seed …`, then `python -m recall.evaluate` with the same options and `--split val`,
+  `test` or `cost`. Weights and predictions go to `workspace/runs/recall/<config>/<access>/<arm>/seed<seed>/`, reports to `results/recall/<config>/<split>/`.
+- The access condition is part of the path, and a run is reused only if its settings match the config.
+- Precision follows the GPU: BF16 autocast where the hardware has it, FP32 elsewhere. Train all arms of one study and seed on the same kind of GPU.
+- Optional: `python -m recall.export_gradmem` writes the recall task for the official GradMem runner. Its docstring has the launch command.
+
+## Study 1: step decay
 
 $$s_{t+1}=(1-\alpha_t)\,z_t+\alpha_t\,(s_t+\Delta_t)$$
 
@@ -73,8 +114,11 @@ EVERY=300 STORE=root@<server 2>:workspace/runs bash scripts/share_runs.sh gpt2_w
 GPUS=0,0 bash scripts/run_step_decay.sh native2
 ```
 
-Both servers end up with every finished run, so either one can build the reports. On server 2 the sharing key may only run `rsync` inside the project
-folder (`restrict,command="/usr/bin/rrsync <project folder>"` in `authorized_keys`).
+On server 2 the sharing key may only run `rsync` inside the project folder (`restrict,command="/usr/bin/rrsync <project folder>"` in `authorized_keys`).
+
+The weights and run folders of the finished studies were deleted from both servers on 2026-12-27. Their raw rows, without weights, are in
+`workspace/archive/finished-studies-2026-12-27.tar.xz` on both. To rebuild a report, unpack the archive inside `workspace/` and run
+`bash scripts/prepare_data.sh gsm_aug` first.
 
 ## Server setup
 
@@ -90,7 +134,7 @@ Python 3.10 to 3.12, a CUDA GPU, `git` and `wget`. GPUs older than Ampere have n
 |---|---|---|
 | `workspace/codebases/` | clone of `facebookresearch/coconut` | no |
 | `workspace/models/` | `gpt2/`, `Qwen2.5-0.5B/` | no |
-| `workspace/records/gsm_aug/` | common records, fixed training order, `summary.json` | no |
+| `workspace/records/gsm_aug/`, `records/recall/` | common records, fixed training order, `summary.json` | no |
 | `workspace/runs/<config>/<arm>/seed<seed>/` | weights, logs, predictions, diagnostics | no |
 | `results/<config>/<split>/` | reports, tables, figures, compressed predictions | yes |
 
@@ -127,7 +171,8 @@ Two recipe settings came out of the search and apply to every arm of a config: `
 | `rollout.py` | Update functions, the latent loop, loss and greedy decoding. The only recurrence in the project |
 | `data.py` | Preparation, serialization, masks, scoring |
 | `train.py`, `evaluate.py`, `diagnostics.py` | Curriculum, predictions, mechanism probes |
-| `analyze_step_decay.py`, `analyze.py` | Reports of the current and the earlier study |
+| `recall/` | The restricted-recall study: `data.py` and `text.py` (tasks), `model.py` (write and read paths), `warmup.py`, `train.py`, `evaluate.py`, `analyze.py` |
+| `analyze_step_decay.py`, `analyze.py` | Reports of study 1 and the earlier study |
 | `checkpoints.py`, `config.py` | Model building and saving, run compatibility, paths and configs |
 | `tests/` | Correctness checks and one tiny run from training to the report |
 
@@ -143,7 +188,7 @@ $s_1$ is the raw output at `<bot>` in every arm. With $a_t=\lVert s_t\rVert/\lVe
 |---|---|---|
 | `coconut` (C) | $x_t$, so $s_{t+1}=z_t$ | Matched baseline |
 | `residual` (R) | $s_t$ | The earlier proposal |
-| `residual_first`, `residual_step_decay` | $(1-\alpha_t)(x_t+p_t)+\alpha_t s_t$ | The current study, see above |
+| `residual_first`, `residual_step_decay` | $(1-\alpha_t)(x_t+p_t)+\alpha_t s_t$ | Study 1, see above |
 | `magnitude` (M) | $a_t x_t$ | Length of $s_t$ only |
 | `direction` (D) | $s_t/a_t$ | Direction of $s_t$ only |
 | `residual_stopgrad` | $s_t$ with its gradient stopped | Backward path only |
