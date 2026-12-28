@@ -665,7 +665,7 @@ def text_figure(study, tables, path):
     finish(fig, axes, look, [arm for arm in look if arm in (*CARRY_ARMS, "identity") and any(b == arm and study.seeds((a, b)) for a, b in study.cells)], path)
 
 
-def overview_figure(split, path):
+def overview_figure(split):
     """The four results of the summary under state access: recall by slots, both facts right after an edit, SQuAD by slots, and what each
     transition of the edit task leaves of the first state."""
     from analyze import MUTED
@@ -673,6 +673,9 @@ def overview_figure(split, path):
 
     look, order = styles(), (C, FIRST, DECAY, R, "identity")
     static, edits, text = Static("static", split), Edits("edits", split), Text("short_squad", split)
+    if not (static.data and edits.data and text.data):
+        print(f"overview, {split}: static, edits and short_squad are needed")
+        return
     fig, axes = new_axes(4, (10, 7.4), rows=2)
     for ax, study, title in ((axes[0], static, "Delayed recall: right answers, %"), (axes[2], text, "Question about a SQuAD sentence: exact match, %")):
         budgets, arms = study.cfg["budgets"], [a for a in order if study.seeds(("state", a))]
@@ -702,7 +705,9 @@ def overview_figure(split, path):
     axes[3].axvline(edits.cfg["primary_step"] + 0.5, color=MUTED, linewidth=1, linestyle=(0, (1, 3)))
     axes[3].annotate("the fact changes", (edits.cfg["primary_step"] + 0.5, 0.03), xytext=(5, 0), textcoords="offset points", fontsize=8.5, color=MUTED)
     axes[3].set(title="Edit task: likeness of the stored content to slot 1 (cosine)", xlabel="Slot", ylim=(0, 1.03))
+    path = report_dir(static.cfg, split).parent.parent / "overview.png"
     finish(fig, axes, look, [a for a in order if any(s.seeds(("state", a)) for s in (static, edits, text))], path)
+    print(path)
 
 
 # --------------------------------------------------------------------------------------------------------- report
@@ -788,10 +793,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--study", nargs="+", choices=STUDIES, default=STUDIES)
     parser.add_argument("--split", nargs="+", choices=["val", "test"], default=["val", "test"])
-    parser.add_argument("--overview", metavar="PNG", help="draw the figure of the summary from the first split instead")
+    parser.add_argument("--overview", action="store_true", help="draw only the figure of the summary, from the first split")
     args = parser.parse_args()
     if args.overview:
-        overview_figure(args.split[0], args.overview)
+        overview_figure(args.split[0])
         return
     for name in args.study:
         for split in args.split:

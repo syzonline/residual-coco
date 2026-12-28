@@ -47,7 +47,10 @@ GPUS=0 SEEDS="17" bash scripts/run_recall.sh edits                   # timed edi
 bash scripts/run_recall.sh prepare-text                              # downloads SQuAD and the counterfactual pairs
 GPUS=0 SEEDS="17" bash scripts/run_recall.sh text
 GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh confirm           # the core arms at every seed, then the test set
+GPUS=0 SEEDS="17" STUDIES="static_k2 static_k6 static_long" bash scripts/run_recall.sh test   # other finished runs on the test set
+SEEDS="17" bash scripts/run_recall.sh costs                          # time and memory of single documents, on an idle GPU
 bash scripts/run_recall.sh report                                    # tables and figures from saved predictions, no GPU
+python scripts/check_recall.py --study static --split test --seed 17 # recompute saved answers with a second implementation
 ```
 
 - One run is `python -m recall.train --config … --access … --arm … --seed …`, then `python -m recall.evaluate` with the same options and `--split val`,

@@ -86,11 +86,17 @@ What this changes in the reading: the arms no longer have to discover binding. T
 
 **2. Micro-batches of natural text** are now also limited by their padded length. This changes memory use only.
 
-**3. Runs with one fixed slot budget.** With the shared start, C stays well behind R under `state` access. The brief asks for fixed-budget runs if a result may depend on training several budgets together. `recall_static_k6` therefore trains C and R with six slots in every batch, and `recall_static_k2` with two. Seed 17 only.
+**3. Runs with one fixed slot budget.** With the shared start, C stays well behind R under `state` access. The brief asks for fixed-budget runs if a result may depend on training several budgets together. `recall_static_k6` therefore trains C, R and StepDecay with six slots in every batch, and `recall_static_k2` C and R with two. Seed 17 only.
 
 **4. A longer run of C and R.** C still improves from epoch to epoch (51.6, 55.2, 57.2% on validation at K=6, seed 17), so the gap could be a matter of training time. `recall_static_long` trains both for nine epochs, seed 17 only. The main runs keep three epochs.
 
 **5. One more control on natural text.** The weights of C, R and StepDecay are also scored with the carry of C or of R, as delayed recall did from the beginning.
+
+**6. Three more test-time controls, to see what the transitions do.** They were added after the validation scores of seed 17.
+
+- *Mean updates:* the update of a transition is replaced by its mean over the documents of the batch. The mean says nothing about a single document, so only the carry can still hold its content. In the edit task this is done at the event only, or at the four other steps only.
+- *Carry at the quiet steps:* in the edit task the coefficient is set to 1 at all steps without an event. This asks whether the weights of C keep more if nothing else changes.
+- *Document part of the state:* its difference from the mean over the batch. The reports give its cosine with the one in slot 1 and the size of each update relative to it.
 
 ### What the start can do before any transition is trained
 

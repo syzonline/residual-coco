@@ -9,8 +9,10 @@
 #   bash scripts/run_recall.sh prepare-text                          # SQuAD and the counterfactual pairs
 #   GPUS=0 SEEDS="17" bash scripts/run_recall.sh text                # the three SQuAD variants
 #   GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh confirm       # the core arms at every seed, then the test set
+#   GPUS=0 SEEDS="17" bash scripts/run_recall.sh test                # every finished run of STUDIES on the test set
+#   SEEDS="17" bash scripts/run_recall.sh costs                      # time and memory of single documents, on a GPU that does nothing else
 #   bash scripts/run_recall.sh report                                # tables and figures from saved predictions, no training
-# Four runs fit side by side on one card: GPUS=0,0,0,0. STUDIES="static edits" limits confirm to some studies.
+# Four runs fit side by side on one card: GPUS=0,0,0,0. STUDIES="static edits" limits confirm, test and costs to some studies.
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
@@ -27,10 +29,11 @@ train_cells() {  # study, seed. The "access arm" pairs are read from stdin. Trai
   done
 }
 
-score_test() {  # study, seed. Only reached when every run before it has finished and its epoch is chosen
+score() {  # study, seed, split. One command per run whose training has finished and whose epoch is chosen
   local access arm
   while read -r access arm; do
-    echo "python -m recall.evaluate --config configs/recall_$1.yaml --access $access --arm $arm --seed $2 --split test"
+    [ -e "${RC_WORKSPACE:-workspace}/runs/recall/$1/$access/$arm/seed$2/selection.json" ] || continue
+    echo "python -m recall.evaluate --config configs/recall_$1.yaml --access $access --arm $arm --seed $2 --split $3"
   done
 }
 
@@ -61,7 +64,9 @@ case ${1:-} in
           cells $study arms | train_cells $study "$seed"; done; done | python scripts/pool.py ;;
   confirm)
     for seed in $SEEDS; do for study in $STUDIES; do cells "$study" core | train_cells "$study" "$seed"; done; done | python scripts/pool.py
-    for seed in $SEEDS; do for study in $STUDIES; do cells "$study" core | score_test "$study" "$seed"; done; done | python scripts/pool.py ;;
-  report) python -m recall.analyze ;;
-  *) sed -n '2,13p' "$0"; exit 1 ;;
+    for seed in $SEEDS; do for study in $STUDIES; do cells "$study" core | score "$study" "$seed" test; done; done | python scripts/pool.py ;;
+  test) for seed in $SEEDS; do for study in $STUDIES; do cells "$study" arms | score "$study" "$seed" test; done; done | python scripts/pool.py ;;
+  costs) for seed in $SEEDS; do for study in $STUDIES; do cells "$study" arms | score "$study" "$seed" cost; done; done | bash -e ;;
+  report) python -m recall.analyze && python -m recall.analyze --split test --overview ;;
+  *) sed -n '2,15p' "$0"; exit 1 ;;
 esac
