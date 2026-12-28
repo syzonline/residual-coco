@@ -600,7 +600,7 @@ def static_figure(study, tables, path):
             f = summary(study.main, study.scores(access, arm, study.seeds((access, arm)), K0))
             axes[2].errorbar(place + i, f["mean"], yerr=[[max(0, f["mean"] - f["low"])], [max(0, f["high"] - f["mean"])]], color=look[arm]["color"],
                              marker=look[arm]["marker"], markersize=7, linewidth=1.2)
-            axes[2].annotate(f"{f['mean']:.0f}", (place + i, f["mean"]), xytext=(6, 3), textcoords="offset points", fontsize=7.5)
+            axes[2].annotate(f"{f['mean']:.0f}", (place + i, f["mean"]), xytext=(0, -7), textcoords="offset points", ha="center", va="top", fontsize=7.5)
         labels.append((place + (len(arms) - 1) / 2, access))
         place += len(arms) + 1
     axes[2].set(title=f"By access condition, K={K0}", xticks=[x for x, _ in labels], xticklabels=[name for _, name in labels], ylim=(0, 106))
@@ -623,7 +623,7 @@ def edit_figure(study, tables, path):
     order = [a for a in ("state", "slot_kv", "full") if any(study.seeds(c) for c in study.cells if c[0] == a)]
     fig, axes = new_axes(len(order), (4.3 * len(order), 4.4), sharex=True, sharey=True)
     for ax, access in zip(axes, order):
-        points, above = [], []
+        points, taken = [], []
         for a, arm in study.cells:
             if a == access and study.seeds((a, arm)):
                 rates = study.rates(study.predictions(a, arm, study.seeds((a, arm)), "worlds", "target", t0))
@@ -632,9 +632,11 @@ def edit_figure(study, tables, path):
             at = x["mean"], y["mean"]
             ax.errorbar(*at, xerr=[[at[0] - x["low"]], [x["high"] - at[0]]], yerr=[[at[1] - y["low"]], [y["high"] - at[1]]],
                         color=look[arm]["color"], marker=look[arm]["marker"], markersize=8, linewidth=1.2)
-            up = not any(abs(at[0] - a) < 7 and abs(at[1] - b) < 7 for a, b in above)  # the number goes below the point if there is one above close by
-            ax.annotate(f"{joint['mean']:.0f}", at, xytext=(0, 8 if up else -8), textcoords="offset points", ha="center", va="bottom" if up else "top", fontsize=8.5)
-            above += [at] if up else []
+            near = {side for a, b, side in taken if abs(at[0] - a) < 7 and abs(at[1] - b) < 7}
+            side = min(set(range(4)) - near, default=0)  # above, below, right or left: the first one that no point close by uses
+            offset, ha, va = [((0, 8), "center", "bottom"), ((0, -8), "center", "top"), ((9, 0), "left", "center"), ((-9, 0), "right", "center")][side]
+            ax.annotate(f"{joint['mean']:.0f}", at, xytext=offset, textcoords="offset points", ha=ha, va=va, fontsize=8.5)
+            taken.append((*at, side))
         ax.set(title=f"{access} (number: both facts right, %)", xlabel="Untouched fact still right, %", xlim=(-4, 106), ylim=(-4, 110))
     axes[0].set_ylabel("Edited fact answered with the new value, %")
     finish(fig, axes, look, [arm for arm in look if any(arm == b and study.seeds((a, b)) for a, b in study.cells)], path)
