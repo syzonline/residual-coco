@@ -1,4 +1,4 @@
-"""Train one arm under one access condition for one seed, from the pretrained GPT-2.
+"""Train one arm under one access condition for one seed, from the pretrained GPT-2 or from the shared start of its config.
 
     python -m recall.train --config configs/recall_static.yaml --access state --arm residual --seed 17
 
@@ -19,7 +19,7 @@ from data import epoch_order
 from recall.data import collate
 from recall.evaluate import training_episodes, validate
 from recall.model import ACCESS
-from recall.runs import build, check_same, facts, folder, load, method_of, save
+from recall.runs import build, check_same, facts, folder, load, load_start, method_of, save
 from train import lr_factor
 
 
@@ -31,6 +31,16 @@ def budget_draws(n_batches, budgets, seed, epoch):
 def answer_weight(episodes):
     """What the summed loss of these episodes is divided by: their number for one-token answers, their answer tokens for text."""
     return sum(len(q.answer) / len(e.queries) for e in episodes for q in e.queries)
+
+
+def micro_batches(chunk, cfg):
+    """Slices of a batch that is sorted by document length: at most `micro_batch` episodes and `micro_tokens` padded document tokens."""
+    first = 0
+    for i, e in enumerate(chunk):
+        if i > first and (i - first == cfg["micro_batch"] or (i + 1 - first) * len(e.document) > (cfg.get("micro_tokens") or math.inf)):
+            yield chunk[first:i]
+            first = i
+    yield chunk[first:]
 
 
 def better(new, old):
@@ -55,6 +65,7 @@ def main():
     torch.backends.cuda.matmul.allow_tf32 = True
 
     model, tok = build(cfg, method, seed)
+    start = load_start(cfg, model, seed)
     markers, params = model.backbone.marker_ids.tolist(), [p for p in model.parameters() if p.requires_grad]
     episodes = training_episodes(cfg, tok)
     n_batches = math.ceil(len(episodes) / cfg["batch_size"])
@@ -69,7 +80,7 @@ def main():
         scheduler.load_state_dict(saved["scheduler"])
         progress = saved["progress"]
         print(f"resuming after epoch {len(progress['epochs'])}")
-    (out / "run.json").write_text(json.dumps(facts(cfg, method, seed, model), indent=2))
+    (out / "run.json").write_text(json.dumps(facts(cfg, method, seed, model) | {"start_sha256": start}, indent=2))
     if DEVICE == "cuda":
         torch.cuda.reset_peak_memory_stats()
 
@@ -81,8 +92,8 @@ def main():
             chunk = [episodes[i] for i in order[b * cfg["batch_size"] : (b + 1) * cfg["batch_size"]]]
             chunk.sort(key=lambda e: len(e.document))  # micro-batches of similar length need less padding
             weight, batch_loss = answer_weight(chunk), 0.0
-            for m in range(0, len(chunk), cfg["micro_batch"]):
-                batch = collate(chunk[m : m + cfg["micro_batch"]], markers, tok.pad_token_id, DEVICE)
+            for part in micro_batches(chunk, cfg):
+                batch = collate(part, markers, tok.pad_token_id, DEVICE)
                 with autocast(cfg):
                     loss = model(method, batch, K) / weight
                 loss.backward()

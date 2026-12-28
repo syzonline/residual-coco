@@ -2,7 +2,8 @@
 inherit: recall.yaml
 task: squad_paragraph
 extrapolated: []
-micro_batch: 8
+micro_batch: 32
+micro_tokens: 4096
 arms:
   state: [coconut, residual, residual_step_decay, identity]     # identity is RMT with one memory vector
   full: [direct, question_only]

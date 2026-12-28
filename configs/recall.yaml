@@ -1,6 +1,7 @@
 # Shared recipe of the restricted-recall study, GPT-2 small. Specified in 02-Residual-Coconut-Restricted-Recall.md.
 # Run with scripts/run_recall.sh. The GSM8K programs do not read this file.
 model: gpt2                  # the pretrained checkpoint. No GSM8K weights, no warm-up on written reasoning
+start: null                  # null: every arm starts from the pretrained checkpoint. The synthetic tasks set a shared warm-up here
 tuning: full
 precision: auto              # FP32 weights with BF16 autocast, or plain FP32 on GPUs without BF16
 seeds: [17, 29, 43]
@@ -8,6 +9,7 @@ seeds: [17, 29, 43]
 epochs: 3
 batch_size: 64               # episodes per optimizer update
 micro_batch: 64
+micro_tokens: null           # natural text: most padded document tokens in one micro-batch. Changes memory use, not the result
 lr: 1.0e-4                   # constant after the warm-up
 warmup_frac: 0.05
 weight_decay: 0.01

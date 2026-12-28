@@ -1,5 +1,6 @@
 """Build, save, load and name one trained model of the restricted-recall study."""
 
+import hashlib
 import json
 
 import torch
@@ -11,7 +12,7 @@ from recall.model import Method, RecallModel
 # Settings that decide what a run learns. A finished run is only reused if they are unchanged. The precision follows the GPU and
 # is recorded with each run, so all arms of one seed have to be trained on the same kind of GPU.
 TRAINING = ("model", "tuning", "task", "train_subset", "epochs", "batch_size", "lr", "warmup_frac", "weight_decay", "grad_clip",
-            "budgets", "step_decay_gamma", "slot_input", "visible_slots")
+            "budgets", "step_decay_gamma", "slot_input", "visible_slots", "start")
 
 
 def load(path):
@@ -30,6 +31,11 @@ def study(cfg):
 def folder(cfg, access, arm, seed):
     """Access is part of the path, so a checkpoint is never read under another access condition by accident."""
     return RUNS / "recall" / study(cfg) / access / arm / f"seed{seed}"
+
+
+def start_folder(seed):
+    """The warm-up that all arms of a seed share, see recall/warmup.py."""
+    return RUNS / "recall" / "start" / f"seed{seed}"
 
 
 def report_dir(cfg, split):
@@ -54,7 +60,7 @@ def budgets_of(cfg, method, extrapolate=False):
 
 
 def build(cfg, method, seed):
-    """The pretrained checkpoint with new marker rows. Every arm starts from the same weights."""
+    """The pretrained checkpoint with new marker rows, the same for every arm."""
     core, tok = build_model(cfg, method.arm, seed)
     extra = {"gist": max(cfg["budgets"]), "rmt": max(cfg["budgets"]) - 1}.get(method.arm, 0)
     return RecallModel(core, extra).to(DEVICE), tok
@@ -71,6 +77,28 @@ def check_same(cfg, method, path):
         changed = {k: {"saved": saved.get(k), "config": wanted[k]} for k in wanted if saved.get(k) != wanted[k]}
         if changed:
             raise SystemExit(f"{path} was trained with other settings: {changed}. Use a new config name.")
+
+
+def check_start(cfg, seed):
+    """Stop if the shared start of this seed is missing or was trained with other settings."""
+    path = start_folder(seed)
+    if not (path / "start.pt").exists():
+        raise SystemExit(f"{path}/start.pt does not exist. Run: python -m recall.warmup --config configs/recall_{study(cfg)}.yaml --seed {seed}")
+    saved = json.loads((path / "run.json").read_text())["settings"]
+    changed = {k: {"saved": saved[k], "config": cfg[k]} for k in ("model", "tuning", "weight_decay", "warmup_frac", "grad_clip", "start") if saved[k] != cfg[k]}
+    if changed:
+        raise SystemExit(f"{path} was trained with other settings: {changed}")
+
+
+def load_start(cfg, model, seed):
+    """Continue from the shared warm-up if the config has one. Returns the SHA-256 of its file. Learned write positions stay as they are."""
+    if not cfg.get("start"):
+        return None
+    check_start(cfg, seed)
+    path = start_folder(seed) / "start.pt"
+    load_weights(model, path)
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 def facts(cfg, method, seed, model):

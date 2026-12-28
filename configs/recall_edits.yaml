@@ -5,6 +5,14 @@ budgets: [6]
 extrapolated: []
 primary_step: 3                  # transition at which the event arrives. 1, 3 and 5 are trained and evaluated
 primary_loads: [4, 8, 16]
+start:                           # shared by all arms of a seed, see recall/warmup.py and results/recall/DESIGN.md
+  lr: 3.0e-4
+  batch_size: 256
+  updates: 6000
+  loads: [2, 4, 8, 16]
+  keys: 2                        # first size of the key pool
+  next_below: 0.3                # nats. The next step of the curriculum begins when every current load is below this loss
+  validate_every: 500
 arms:
   state: [coconut, residual, residual_step_decay, residual_first, identity]
   full: [direct, question_only, coconut, residual, residual_step_decay]

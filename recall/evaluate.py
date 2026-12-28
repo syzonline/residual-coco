@@ -10,6 +10,7 @@ split also writes eval/pairs.jsonl, the same question under original and edited 
 
 import argparse
 import json
+import time
 from dataclasses import replace
 
 import numpy as np
@@ -209,6 +210,48 @@ def pair_rows(model, tok, method, cfg):
     return out
 
 
+# ----------------------------------------------------------------------------------------------------------- cost
+
+
+@torch.no_grad()
+def costs(model, tok, method, cfg, documents=30, warmup=5):
+    """What one document costs at the primary budget: size of the memory, forward passes, and the time to write it and to read it with
+    one and with four questions. Median over single documents. Run it on a GPU that does nothing else."""
+    rows, pools = load_rows(cfg["task"], "val"), None if cfg["task"] in VARIANTS else load_pools()
+    if cfg["task"] == "static":
+        episodes = [static_episode(pools, r, "uncued", 4) for r in rows if r["load"] == 16][:documents]
+    elif cfg["task"] == "edits":
+        episodes = [edit_episode(pools, r, "target", cfg["primary_step"]) for r in rows if r["load"] == 16][:documents]
+    else:
+        episodes = [text_episode(tok, [r]) for r in rows[:documents]]
+    markers, K, run, calls, out = model.backbone.marker_ids.tolist(), cfg["primary_budget"], model.backbone.run, [], []
+    model.backbone.run = lambda *args: calls.append(1) or run(*args)
+
+    def timed(work):
+        before = len(calls)
+        torch.cuda.synchronize() if DEVICE == "cuda" else None
+        began = time.perf_counter()
+        result = work()
+        torch.cuda.synchronize() if DEVICE == "cuda" else None
+        return result, 1000 * (time.perf_counter() - began), len(calls) - before
+
+    for e in episodes:
+        first = replace(e, queries=e.queries[:1])
+        batch = collate([first], markers, tok.pad_token_id, DEVICE, answers=False)
+        with autocast(cfg):
+            memory, write_ms, write_passes = timed(lambda: model.write(method, **batch["write"], budgets=(K,))[K])
+            _, read_ms, read_passes = timed(lambda: model.next_logits(memory, batch["suffix"], batch["suffix_mask"]))
+            four = torch.zeros(4, dtype=torch.long, device=DEVICE)
+            _, four_ms, _ = timed(lambda: model.next_logits(memory.take(four), batch["suffix"][four], batch["suffix_mask"][four]))
+        dtype = str((memory.vectors if memory.vectors is not None else memory.cache[0][0]).dtype).removeprefix("torch.") if memory.size()["memory_elements"] else None
+        out.append({"document_tokens": len(e.document) + 1, "query_tokens": len(first.queries[0].tokens) + 1, **memory.size(), "write_passes": write_passes,
+                    "read_passes": read_passes, "write_ms": write_ms, "read_ms": read_ms, "read_ms_per_query_of_four": four_ms / 4, "dtype": dtype})
+    del model.backbone.run
+    kept = out[warmup:]
+    return {k: kept[0][k] if k == "dtype" else float(np.median([r[k] for r in kept])) for k in kept[0]} | {
+        "documents": len(kept), "device": torch.cuda.get_device_name() if DEVICE == "cuda" else "cpu", "precision": cfg["precision"]}
+
+
 # ------------------------------------------------------------------------------------------------------ validation
 
 
@@ -256,15 +299,21 @@ def main():
     parser.add_argument("--access", required=True, choices=list(ACCESS))
     parser.add_argument("--arm", required=True)
     parser.add_argument("--seed", type=int, required=True)
-    parser.add_argument("--split", required=True, choices=["val", "test"])
+    parser.add_argument("--split", required=True, choices=["val", "test", "cost"], help="cost measures time and memory instead")
     args = parser.parse_args()
     cfg = load(args.config)
     natural = cfg["task"] in VARIANTS
-    out = folder(cfg, args.access, args.arm, args.seed) / "eval" / f"{args.split}.{'jsonl' if natural else 'npz'}"
+    kind = "json" if args.split == "cost" else "jsonl" if natural else "npz"
+    out = folder(cfg, args.access, args.arm, args.seed) / "eval" / f"{args.split}.{kind}"
     if out.exists():
         print(f"{out} exists")
         return
     model, tok, method = load_trained(cfg, args.access, args.arm, args.seed)
+    if args.split == "cost":
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(costs(model, tok, method, cfg), indent=2) + "\n")
+        print(out.read_text())
+        return
     if natural:
         if args.split == "test":
             write_rows(out.with_name("pairs.jsonl"), pair_rows(model, tok, method, cfg))

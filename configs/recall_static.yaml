@@ -2,9 +2,14 @@
 inherit: recall.yaml
 task: static
 primary_loads: [2, 4, 8, 16]     # macro average of the primary endpoint, R - C under state access
-pilot:
-  state: [coconut, residual, residual_step_decay, identity]
-  full: [direct, question_only]
+start:                           # shared by all arms of a seed, see recall/warmup.py and results/recall/DESIGN.md
+  lr: 3.0e-4
+  batch_size: 256
+  updates: 6000
+  loads: [2, 4, 8, 16]
+  keys: 2                        # first size of the key pool
+  next_below: 0.3                # nats. The next step of the curriculum begins when every current load is below this loss
+  validate_every: 500
 arms:
   state: [coconut, residual, residual_step_decay, identity, residual_first]
   full: [direct, question_only, coconut, residual, residual_step_decay, pause]

@@ -1,0 +1,703 @@
+"""Reports of the restricted-recall study from saved predictions. Needs no GPU, no weights and no download.
+
+    python -m recall.analyze                                   # every study and split that has predictions
+    python -m recall.analyze --study static edits --split val
+
+Writes results/recall/<study>/<split>/: report.md, every table as CSV, figures and predictions.csv.gz. Differences are paired by
+document, question, seed and budget. Intervals come from 10,000 bootstrap draws of documents within each load, or of whole SQuAD
+articles, with all seeds and variants of a document together. Runs that do not exist are listed as missing.
+"""
+
+import argparse
+import csv
+import gzip
+import io
+import json
+from functools import lru_cache
+
+import numpy as np
+
+from analyze import table, write_csv
+from config import ROOT, read_rows
+from recall.data import EVENT_STEPS, WORLDS, load_rows
+from recall.model import CARRY_ARMS
+from recall.runs import cells, folder, load, report_dir
+
+STUDIES = ("static", "static_pretrained", "edits", "short_squad", "short_squad_d2", "squad_paragraph")
+C, R, DECAY, FIRST = "coconut", "residual", "residual_step_decay", "residual_first"
+SHORT = {C: "C", R: "R", DECAY: "StepDecay", FIRST: "First", "identity": "Identity", "direct": "Direct", "question_only": "Question only",
+         "pause": "Pause", "gist": "Gist", "rmt": "RMT"}
+PAIRS = ((R, C), (DECAY, C), (DECAY, R), (FIRST, C), ("identity", C), ("identity", R))
+DRAWS = 10000
+
+
+# ------------------------------------------------------------------------------------------------ paired statistics
+
+
+@lru_cache(maxsize=16)
+def resampled(n, stream):
+    """(draws, n) weights of a bootstrap over n documents. The same draws serve every quantity, so differences stay paired."""
+    return np.random.default_rng([2026, stream]).multinomial(n, np.full(n, 1 / n), size=DRAWS).astype(np.float32) / n
+
+
+class Loads:
+    """Documents grouped by load. Statistics are means over loads with equal weight, and resampling stays within a load."""
+
+    def __init__(self, loads, chosen):
+        self.rows = {n: np.flatnonzero(loads == n) for n in chosen}
+
+    def mean(self, values):
+        return np.mean([values[rows].mean(0) for rows in self.rows.values()], axis=0)
+
+    def interval(self, values):
+        """95% interval of `mean` for each column of (documents, columns)."""
+        draws = np.mean([resampled(len(rows), n) @ values[rows].astype(np.float32) for n, rows in self.rows.items()], axis=0)
+        return np.percentile(draws, [2.5, 97.5], axis=0)
+
+
+class Articles:
+    """Questions grouped by article. Whole articles are resampled."""
+
+    def __init__(self, articles):
+        self.index = np.unique(articles, return_inverse=True)[1]
+        self.rows = {"all": np.arange(len(self.index))}
+
+    def mean(self, values):
+        return values.mean(0)
+
+    def interval(self, values):
+        n = self.index.max() + 1
+        totals = np.stack([np.bincount(self.index, column, n) for column in values.T], 1)
+        weights = resampled(n, 0)
+        return np.percentile(weights @ totals / (weights @ np.bincount(self.index, minlength=n))[:, None], [2.5, 97.5], axis=0)
+
+
+def summary(group, scores, scale=100):
+    """Mean, interval and one mean per seed of (documents, seeds) scores."""
+    low, high = group.interval(scores.mean(1, keepdims=True))[:, 0] * scale
+    per_seed = group.mean(scores) * scale
+    return {"mean": float(per_seed.mean()), "low": float(low), "high": float(high), "per_seed": per_seed}
+
+
+def cell(found, signed=False):
+    return "–" if found is None else f"{found['mean']:{'+' if signed else ''}.1f} [{found['low']:.1f}, {found['high']:.1f}]"
+
+
+def difference(group, a, b, scale=100):
+    """Paired difference of two (documents, seeds) score matrices as report columns."""
+    found = summary(group, a - b, scale)
+    kept = np.concatenate(list(group.rows.values()))
+    gap = (a - b)[kept]
+    sd = float(found["per_seed"].std(ddof=1)) if len(found["per_seed"]) > 1 else None
+    return {"seeds": a.shape[1], "difference": found["mean"], "95% CI": f"[{found['low']:.1f}, {found['high']:.1f}]", "low": found["low"],
+            "high": found["high"], "per seed": " / ".join(f"{d:+.1f}" for d in found["per_seed"]), "seed SD": sd,
+            "documents where first is better": int((gap.mean(1) > 0).sum()), "second is better": int((gap.mean(1) < 0).sum()), "documents": len(kept)}
+
+
+# ------------------------------------------------------------------------------------------------------ saved runs
+
+
+class Study:
+    def __init__(self, name, split):
+        self.name, self.split, self.cfg = name, split, load(ROOT / "configs" / f"recall_{name}.yaml")
+        self.cells, self.data = cells(self.cfg), {}
+        for access, arm in self.cells:
+            for seed in self.cfg["seeds"]:
+                path = folder(self.cfg, access, arm, seed) / "eval" / split
+                if path.with_suffix(".npz").exists():
+                    self.data[access, arm, seed] = dict(np.load(path.with_suffix(".npz")))
+                elif path.with_suffix(".jsonl").exists():
+                    self.data[access, arm, seed] = read_rows(path.with_suffix(".jsonl"))
+        self.rows = load_rows(self.cfg["task"], split) if self.data else []
+
+    def seeds(self, *arms):
+        """Seeds for which every (access, arm) exists."""
+        return [s for s in self.cfg["seeds"] if all((*a, s) in self.data for a in arms)]
+
+    def facts(self, access, arm, seed):
+        path = folder(self.cfg, access, arm, seed)
+        return [json.loads((path / f).read_text()) if (path / f).exists() else None for f in ("run.json", "selection.json")]
+
+    def run_table(self):
+        out = []
+        for access, arm in self.cells:
+            for seed in self.cfg["seeds"]:
+                about, done = self.facts(access, arm, seed)
+                wanted = seed == self.cfg["seeds"][0] or arm in self.cfg.get("core", {}).get(access, [])
+                if not about and not wanted:
+                    continue
+                row = {"access": access, "arm": SHORT[arm], "seed": seed, "status": "missing"}
+                if about:
+                    row |= {"status": "in training", "precision": about["config"]["precision"], "device": about["device"], "commit": (about["commit"] or "")[:7]}
+                if done:
+                    scores = [100 * e["score"] for e in done["epochs"]]
+                    scored = "done" if (access, arm, seed) in self.data else f"trained, not scored on {self.split}"
+                    row |= {"status": scored, "validation score by epoch": " / ".join(f"{s:.1f}" for s in scores),
+                            "chosen epoch": done["selected"]["epoch"], "updates": done["updates"], "hours": round(done["train_seconds"] / 3600, 2),
+                            "peak memory, GB": round(done["peak_memory_gb"], 1) if done["peak_memory_gb"] else None}
+                out.append(row)
+        return out
+
+
+# ------------------------------------------------------------------------------------------- task 1: delayed recall
+
+
+class Static(Study):
+    def __init__(self, name, split):
+        super().__init__(name, split)
+        if not self.data:
+            return
+        self.loads = np.array([r["load"] for r in self.rows])
+        asked = [r["queries"] + [-1] * (4 - len(r["queries"])) for r in self.rows]
+        self.position = np.array(asked)
+        self.gold = np.array([[r["values"][i] if i >= 0 else -2 for i in q] for r, q in zip(self.rows, asked)])
+        self.twin_gold = self.gold[:, :2].copy()
+        self.twin_gold[:, 0] = [r["new_value"] for r in self.rows]
+        self.inside = np.zeros((len(self.rows), 50300), bool)  # which tokens are values of the document
+        for i, r in enumerate(self.rows):
+            self.inside[i, r["values"]] = True
+        self.main = Loads(self.loads, self.cfg["primary_loads"])
+
+    def budgets(self, key, name="uncued"):
+        return self.data[key][f"{name}.budgets"].tolist()
+
+    def scores(self, access, arm, seeds, K, name="uncued", kind="correct"):
+        """(documents, seeds): the mean over the queries of each document. Arms without slots have one value for every budget."""
+        out = []
+        for s in seeds:
+            d, budgets = self.data[access, arm, s], self.budgets((access, arm, s), name)
+            b = budgets.index(K) if K in budgets else 0
+            pred, gold = d[f"{name}.pred"][..., b], self.twin_gold if name == "twin" else self.gold[:, : d[f"{name}.pred"].shape[1]]
+            if kind == "nll":
+                values = d[f"{name}.nll"][..., b].astype(float)
+            elif kind == "inside":
+                values = np.take_along_axis(self.inside, np.maximum(pred, 0), 1).astype(float)
+            else:
+                values = (pred == gold).astype(float)
+            out.append(np.nanmean(np.where(gold == -2, np.nan, values), 1))
+        return np.stack(out, 1)
+
+    def slots(self, access, arm):
+        """Budgets with separate results, or one placeholder for arms without slots."""
+        return self.cfg["budgets"] if arm not in ("direct", "question_only", "identity") else [self.cfg["primary_budget"]]
+
+
+def static_tables(study):
+    K0, budgets, out = study.cfg["primary_budget"], study.cfg["budgets"], {}
+    present = [c for c in study.cells if study.seeds(c)]
+    recall, by_load, cues, content, places, readouts, crossed = [], [], [], [], [], [], []
+    for access, arm in present:
+        seeds, name = study.seeds((access, arm)), {"access": access, "arm": SHORT[arm]}
+        score = lambda K, **kw: study.scores(access, arm, seeds, K, **kw)
+        steps = study.slots(access, arm)
+        found = {K: summary(study.main, score(K)) for K in steps}
+        extra = [K for K in study.budgets((access, arm, seeds[0])) if K not in budgets]
+        row = name | {"seeds": len(seeds)} | {f"K={K}": found[K]["mean"] if K in found else None for K in budgets}
+        row |= {f"K={K}, not trained": float(study.main.mean(score(K)).mean() * 100) for K in extra}
+        top = found[K0]
+        row |= {f"95% CI at K={K0}": f"[{top['low']:.1f}, {top['high']:.1f}]", f"per seed at K={K0}": " / ".join(f"{v:.1f}" for v in top["per_seed"]),
+                "answer NLL": float(study.main.mean(score(K0, kind="nll")).mean()),
+                "answer is a value of the document": float(study.main.mean(score(K0, kind="inside")).mean() * 100)}
+        recall.append(row)
+        for n in np.unique(study.loads):
+            one = Loads(study.loads, [n])
+            for K in steps:
+                right = summary(one, score(K))
+                member = float(one.mean(score(K, kind="inside")).mean() * 100)
+                by_load.append(name | {"K": K if len(steps) > 1 else "any", "N": int(n), "recall": right["mean"], "low": right["low"], "high": right["high"],
+                                       "other value of the document": member - right["mean"], "not in the document": 100 - member,
+                                       "answer NLL": float(one.mean(score(K, kind="nll")).mean()), "documents": len(one.rows[n]), "seeds": len(seeds)})
+        cues.append(cue_row(study, access, arm, seeds, name, K0))
+        content.append(content_row(study, access, arm, seeds, name, K0))
+        places += place_rows(study, access, arm, seeds, name, K0)
+        if "slots_only.pred" in study.data[access, arm, seeds[0]]:
+            whole, cut = study.scores(access, arm, seeds, K0, "uncued"), study.scores(access, arm, seeds, K0, "slots_only")
+            first = np.stack([(study.data[access, arm, s]["uncued.pred"][:, 0, budgets.index(K0)] == study.gold[:, 0]).astype(float) for s in seeds], 1)
+            readouts.append(name | {"seeds": len(seeds), "reader sees everything": float(study.main.mean(first).mean() * 100),
+                                    "same writer, reader sees the slots only": cell(summary(study.main, cut))})
+        for other in CARRY_ARMS:
+            if f"run_as_{other}.pred" in study.data[access, arm, seeds[0]]:
+                crossed.append(name | {"run with the rule of": SHORT[other], "seeds": len(seeds)} | {
+                    f"K={K}": float(study.main.mean(study.scores(access, arm, seeds, K, f"run_as_{other}")).mean() * 100) for K in budgets})
+    out |= {"recall": recall, "by_load": by_load, "contrasts": static_contrasts(study), "cues": cues, "content": content, "positions": places,
+            "readout": readouts, "other_rules": crossed, "motion": motion_rows(study)}
+    return out
+
+
+def static_contrasts(study):
+    """Differences at every budget, and the difference in the change from one slot to six."""
+    K0, out = study.cfg["primary_budget"], []
+    for access in dict.fromkeys(a for a, _ in study.cells):
+        for a, b in PAIRS:
+            seeds = study.seeds((access, a), (access, b)) if {(access, a), (access, b)} <= set(study.cells) else []
+            if not seeds:
+                continue
+            name = {"access": access, "difference": f"{SHORT[a]} − {SHORT[b]}"}
+            get = lambda arm, K, **kw: study.scores(access, arm, seeds, K, **kw)
+            for K in study.cfg["budgets"]:
+                out.append(name | {"K": str(K)} | renamed(difference(study.main, get(a, K), get(b, K)))
+                           | {"answer NLL": cell(summary(study.main, get(a, K, kind="nll") - get(b, K, kind="nll"), 1), True)})
+            if "identity" not in (a, b):
+                out.append(name | {"K": f"change from 1 to {K0}"} | renamed(difference(study.main, get(a, K0) - get(a, 1), get(b, K0) - get(b, 1))))
+    return out
+
+
+def renamed(found):
+    return {"recall, points" if k == "difference" else k: v for k, v in found.items()}
+
+
+def target(study, access, arm, seeds, K, name, gold=None, query=0):
+    """(documents, seeds) for one query of each document, where a missing query counts as nan."""
+    out = []
+    for s in seeds:
+        d, budgets = study.data[access, arm, s], study.budgets((access, arm, s), name) if name != "swapped" else [K]
+        pred = d[f"{name}.pred"][:, query, budgets.index(K) if K in budgets else 0]
+        out.append(pred == (study.gold[:, query] if gold is None else gold))
+    return np.stack(out, 1).astype(float)
+
+
+def cue_row(study, access, arm, seeds, name, K):
+    """The same target query with and without a cue before the records."""
+    get = {c: target(study, access, arm, seeds, K, c) for c in ("uncued", "cued", "wrong_cue", "uncued_filler", "cued_filler")}
+    mean = lambda c: float(study.main.mean(get[c]).mean() * 100)
+    return name | {"seeds": len(seeds), "no cue": mean("uncued"), "cue": mean("cued"), "wrong cue": mean("wrong_cue"),
+                   "cue − no cue": cell(summary(study.main, get["cued"] - get["uncued"]), True), "no cue, filled to 32 records": mean("uncued_filler"),
+                   "cue, filled to 32 records": mean("cued_filler")}
+
+
+def content_row(study, access, arm, seeds, name, K):
+    """Twins: one value of the document is replaced, and both facts are asked for in both worlds. Loads of two or more."""
+    old, new = study.gold[:, 0], study.twin_gold[:, 0]
+    here, there = target(study, access, arm, seeds, K, "uncued"), target(study, access, arm, seeds, K, "twin", new)
+    stay = target(study, access, arm, seeds, K, "uncued", query=1) * target(study, access, arm, seeds, K, "twin", study.gold[:, 1], query=1)
+    kept_old = target(study, access, arm, seeds, K, "twin", old)
+    mean = lambda x: float(study.main.mean(x).mean() * 100)
+    row = name | {"seeds": len(seeds), "edited fact right in both worlds": mean(here * there), "answers the old value in the edited world": mean(kept_old),
+                  "other fact right in both worlds": mean(stay)}
+    if "swapped.pred" in study.data[access, arm, seeds[0]]:
+        row["memory of another document"] = mean(target(study, access, arm, seeds, K, "swapped"))
+    return row | {"intact memory": mean(here)}
+
+
+def place_rows(study, access, arm, seeds, name, K):
+    """Recall by the place of the asked record. Long documents only."""
+    out = []
+    for n in (8, 16, 32):
+        rows = np.flatnonzero(study.loads == n)
+        third = np.minimum(study.position[rows] * 3 // n, 2)
+        right = np.mean([study.data[access, arm, s]["uncued.pred"][rows][..., b] == study.gold[rows] for s in seeds
+                         for b in [study.budgets((access, arm, s)).index(K)]], axis=0)
+        last = study.position[rows] == n - 1
+        out.append(name | {"N": n} | {label: float(100 * right[third == i].mean()) for i, label in enumerate(("first third", "middle third", "last third"))}
+                   | {"last record": float(100 * right[last].mean())})
+    return out
+
+
+def motion_rows(study):
+    """Median size of the raw state and of the update after each slot, and the turn between consecutive slot inputs."""
+    out = []
+    for access, arm in study.cells:
+        if arm in CARRY_ARMS and study.seeds((access, arm)):
+            found = np.stack([study.data[access, arm, s]["motion"] for s in study.seeds((access, arm))])[:, :, : study.cfg["primary_budget"] - 1]
+            middle = np.median(found, axis=(0, 1))
+            out += [{"access": access, "arm": SHORT[arm], "after slot": t + 1, "size of the state (RMS)": float(m[0]), "size of the update (RMS)": float(m[1]),
+                     "turn of the next input, degrees": float(m[2])} for t, m in enumerate(middle)]
+    return out
+
+
+# --------------------------------------------------------------------------------------------- task 2: timed edits
+
+
+class Edits(Study):
+    def __init__(self, name, split):
+        super().__init__(name, split)
+        if not self.data:
+            return
+        pick = lambda which: np.array([r["values"][r[which]] for r in self.rows])
+        self.loads, self.new, self.twin = (np.array([r[k] for r in self.rows]) for k in ("load", "new", "twin"))
+        self.a_old, self.b_old = pick("a"), pick("b")
+        self.inside = np.zeros((len(self.rows), 50300), bool)
+        for i, r in enumerate(self.rows):
+            self.inside[i, r["values"]] = True
+        self.main = Loads(self.loads, self.cfg["primary_loads"])
+
+    def predictions(self, access, arm, seeds, name, world=None, t=None):
+        """(documents, seeds, roles) token ids."""
+        got = np.stack([self.data[access, arm, s][f"{name}.pred"] for s in seeds], 1)
+        return got if world is None else got[:, :, WORLDS.index(world), EVENT_STEPS.index(t)]
+
+    def rates(self, pred):
+        """Keep, update, stale and joint of the target edit, as (documents, seeds) matrices."""
+        a, b, old = pred[..., 0] == self.a_old[:, None], pred[..., 1] == self.new[:, None], pred[..., 1] == self.b_old[:, None]
+        return {"keep": a.astype(float), "update": b.astype(float), "stale": old.astype(float), "joint": (a & b).astype(float)}
+
+
+RATES = ("keep", "update", "stale", "joint")
+
+
+def edit_tables(study):
+    t0, out = study.cfg["primary_step"], {k: [] for k in ("rates", "by_step_and_load", "contrasts", "errors", "controls", "forced")}
+    member = lambda pred: np.stack([study.inside[np.arange(len(pred)), p] for p in pred.T], 1)
+    for access, arm in study.cells:
+        seeds = study.seeds((access, arm))
+        if not seeds:
+            continue
+        name = {"access": access, "arm": SHORT[arm]}
+        main = study.predictions(access, arm, seeds, "worlds", "target", t0)
+        found = study.rates(main)
+        out["rates"].append(name | {"seeds": len(seeds)} | {k: cell(summary(study.main, v)) for k, v in found.items()}
+                            | {"joint per seed": " / ".join(f"{v:.1f}" for v in summary(study.main, found["joint"])["per_seed"])})
+        for t in EVENT_STEPS:
+            rates = study.rates(study.predictions(access, arm, seeds, "worlds", "target", t))
+            for group, label in [(study.main, "mean")] + [(Loads(study.loads, [n]), str(n)) for n in study.cfg["primary_loads"]]:
+                out["by_step_and_load"].append(name | {"event before slot": t, "N": label} | {k: float(group.mean(v).mean() * 100) for k, v in rates.items()})
+        a, b = main[..., 0], main[..., 1]
+        mean = lambda x: float(study.main.mean(x.astype(float)).mean() * 100)
+        is_a, new, old_b = a == study.a_old[:, None], study.new[:, None], study.b_old[:, None]
+        out["errors"].append(name | {
+            "kept fact: right": mean(is_a), "kept fact: new value of the event": mean(a == new), "kept fact: other value of the document": mean(member(a) & ~is_a),
+            "kept fact: anything else": mean(~member(a) & (a != new)), "edited fact: right": mean(b == new), "edited fact: old value": mean(b == old_b),
+            "edited fact: value of another key": mean(member(b) & (b != old_b)), "edited fact: anything else": mean(~member(b) & (b != new))})
+        other, same, twin = (study.predictions(access, arm, seeds, "worlds", w, t0) for w in ("other", "reaffirm", "twin"))
+        before = study.predictions(access, arm, seeds, "no_event")
+        row = name | {
+            "seeds": len(seeds), "other key edited: B still right": mean(other[..., 1] == old_b), "other key edited: B answered with the new value": mean(other[..., 1] == new),
+            "value repeated: B right": mean(same[..., 1] == old_b), "A right in both worlds of the twin": mean(is_a & (twin[..., 0] == study.twin[:, None])),
+            "without an event: A right": mean(before[..., 0] == study.a_old[:, None]), "without an event: B right": mean(before[..., 1] == old_b),
+            "answer to A changed by the edit of B": mean(before[..., 0] != a), "answer to B changed by the edit of another key": mean(before[..., 1] != other[..., 1])}
+        if "swapped.pred" in study.data[access, arm, seeds[0]]:
+            foreign = study.rates(study.predictions(access, arm, seeds, "swapped"))
+            row["joint with the memory of another document"] = mean(foreign["joint"])
+        out["controls"].append(row)
+        if arm in CARRY_ARMS:
+            for label, pred in [("as trained", main)] + [(f"forced to {v}", study.predictions(access, arm, seeds, f"alpha{v}")) for v in (0, 1)]:
+                out["forced"].append(name | {"coefficient at the event": label, "seeds": len(seeds)} | {k: mean(v) for k, v in study.rates(pred).items()})
+    for access in dict.fromkeys(x for x, _ in study.cells):
+        for a, b in PAIRS:
+            seeds = study.seeds((access, a), (access, b)) if {(access, a), (access, b)} <= set(study.cells) else []
+            if seeds:
+                first, second = (study.rates(study.predictions(access, arm, seeds, "worlds", "target", t0)) for arm in (a, b))
+                out["contrasts"] += [{"access": access, "difference": f"{SHORT[a]} − {SHORT[b]}", "rate": k} | {
+                    "points" if n == "difference" else n: v for n, v in difference(study.main, first[k], second[k]).items()} for k in RATES]
+    return out
+
+
+# ------------------------------------------------------------------------------------------------- task 3: SQuAD
+
+
+class Text(Study):
+    def __init__(self, name, split):
+        super().__init__(name, split)
+        if self.data:
+            self.main = Articles([r["article"] for r in self.rows])
+            self.short = np.array([r["answer_tokens"] <= 3 for r in self.rows])
+            _, self.document = np.unique([r["document"] for r in self.rows], return_inverse=True)
+        self.pairs = {}
+        for key in self.data:
+            path = folder(self.cfg, *key) / "eval" / "pairs.jsonl"
+            if split == "test" and path.exists():
+                self.pairs[key] = read_rows(path)
+
+    def scores(self, access, arm, seeds, K, key="em"):
+        """(questions, seeds)."""
+        out = []
+        for s in seeds:
+            rows = self.data[access, arm, s]
+            b = rows[0]["budgets"].index(K) if K in rows[0]["budgets"] and len(rows[0][key]) > 1 else 0
+            out.append([float(r[key][b]) for r in rows])
+        return np.array(out).T
+
+
+def several(study):
+    """Documents with at least two questions whose first references differ, as lists of question indices."""
+    groups = {}
+    for i, d in enumerate(study.document):
+        groups.setdefault(d, []).append(i)
+    return [g for g in groups.values() if len({study.rows[i]["answer"].lower() for i in g}) == len(g) > 1]
+
+
+def text_tables(study):
+    K0, budgets, out = study.cfg["primary_budget"], study.cfg["budgets"], {k: [] for k in ("scores", "contrasts", "pairs", "pair_contrasts", "several_questions")}
+    shared = several(study)
+    for access, arm in study.cells:
+        seeds = study.seeds((access, arm))
+        if not seeds:
+            continue
+        name, get = {"access": access, "arm": SHORT[arm], "seeds": len(seeds)}, lambda K, key="em": study.scores(access, arm, seeds, K, key)
+        steps = budgets if arm not in ("direct", "question_only", "identity") else [K0]
+        top, soft = summary(study.main, get(K0)), summary(study.main, get(K0, "f1"))
+        row = name | {f"EM at K={K}": float(get(K).mean() * 100) if K in steps else None for K in budgets}
+        row |= {"95% CI": f"[{top['low']:.1f}, {top['high']:.1f}]", "per seed": " / ".join(f"{v:.1f}" for v in top["per_seed"]), f"F1 at K={K0}": cell(soft),
+                "EM, answers of 1-3 tokens": float(get(K0)[study.short].mean() * 100), "EM, longer answers": float(get(K0)[~study.short].mean() * 100)}
+        for key, label in (("swapped_em", "EM with the memory of another document"), ("slots_only_em", "EM, same writer, reader sees the slots only")):
+            row[label] = float(get(K0, key).mean() * 100) if key in study.data[access, arm, seeds[0]][0] else None
+        out["scores"].append(row)
+        em = get(K0)
+        out["several_questions"].append(name | {"documents": len(shared), "questions": sum(map(len, shared)), "EM": float(100 * np.mean([em[g].mean(0) for g in shared])),
+                                                "all questions of a document right": float(100 * np.mean([em[g].min(0) for g in shared]))})
+        if all((access, arm, s) in study.pairs for s in seeds):
+            found = pair_scores(study, access, arm, seeds, K0)
+            group = Articles([r["article"] for r in study.pairs[access, arm, seeds[0]]])
+            out["pairs"].append(name | {"pairs": len(group.index)} | {label: cell(summary(group, v)) for label, v in found.items()})
+    for access in dict.fromkeys(x for x, _ in study.cells):
+        for a, b in PAIRS:
+            seeds = study.seeds((access, a), (access, b)) if {(access, a), (access, b)} <= set(study.cells) else []
+            if not seeds:
+                continue
+            name = {"access": access, "difference": f"{SHORT[a]} − {SHORT[b]}"}
+            for key in ("em", "f1"):
+                for K in budgets:
+                    found = difference(study.main, study.scores(access, a, seeds, K, key), study.scores(access, b, seeds, K, key))
+                    out["contrasts"].append(name | {"score": key.upper(), "K": K} | {"points" if n == "difference" else n.replace("documents", "questions"): v
+                                                                                     for n, v in found.items()})
+            if all((access, arm, s) in study.pairs for arm in (a, b) for s in seeds):
+                first, second = (pair_scores(study, access, arm, seeds, K0) for arm in (a, b))
+                group = Articles([r["article"] for r in study.pairs[access, a, seeds[0]]])
+                out["pair_contrasts"] += [name | {"rate": k} | {"points" if n == "difference" else n.replace("documents", "pairs"): v
+                                                                for n, v in difference(group, first[k], second[k]).items()} for k in first]
+    return out
+
+
+def pair_scores(study, access, arm, seeds, K):
+    out = {}
+    for s in seeds:
+        rows = study.pairs[access, arm, s]
+        b = rows[0]["budgets"].index(K) if K in rows[0]["budgets"] else 0
+        one, two = (np.array([r[w]["em"][b] for r in rows]) for w in ("original", "edited"))
+        for label, v in (("EM, original evidence", one), ("EM, edited evidence", two), ("both right", one * two),
+                         ("original answer under edited evidence", np.array([r["old_under_edit"][b] for r in rows]))):
+            out.setdefault(label, []).append(v)
+    return {k: np.stack(v, 1) for k, v in out.items()}
+
+
+# ---------------------------------------------------------------------------------------------------- predictions
+
+
+def write_predictions(study, path):
+    """One line per question at the primary budget, with one prediction column for every run."""
+    keys = sorted(study.data, key=lambda k: (study.cells.index(k[:2]), k[2]))
+    columns = ["/".join(map(str, k)) for k in keys]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.GzipFile(path, "wb", mtime=0) as raw:  # the same content always gives the same file
+        lines = []
+        if isinstance(study, Text):
+            lines.append(["id", "article", "answer_tokens", *columns])
+            at = [study.data[k][0]["budgets"].index(study.cfg["primary_budget"]) for k in keys]
+            for i, r in enumerate(study.rows):
+                lines.append([r["id"], r["article"], r["answer_tokens"], *(study.data[k][i]["text"][b] for k, b in zip(keys, at))])
+        elif isinstance(study, Static):
+            lines.append(["document", "load", "query", "position", "key", "answer", *columns])
+            at = [study.budgets(k).index(study.cfg["primary_budget"]) for k in keys]
+            for i, r in enumerate(study.rows):
+                for q, place in enumerate(r["queries"]):
+                    lines.append([r["id"], r["load"], q, place, r["keys"][place], r["values"][place], *(int(study.data[k]["uncued.pred"][i, q, b]) for k, b in zip(keys, at))])
+        else:
+            lines.append(["document", "load", "world", "event_before_slot", "asked", "key", "old_value", "event_value", *columns])
+            for i, r in enumerate(study.rows):
+                for w, world in enumerate(WORLDS):
+                    for role, which in enumerate(("a", "b")):
+                        old = r["twin"] if world == "twin" and which == "a" else r["values"][r[which]]
+                        event = r["values"][r["b"]] if world == "reaffirm" else r["new"]
+                        step = EVENT_STEPS.index(study.cfg["primary_step"])
+                        lines.append([r["id"], r["load"], world, study.cfg["primary_step"], "AB"[role], r["keys"][r[which]], old, event,
+                                      *(int(study.data[k]["worlds.pred"][i, w, step, role]) for k in keys)])
+        text = io.StringIO()
+        csv.writer(text, lineterminator="\n").writerows(lines)
+        raw.write(text.getvalue().encode())
+
+
+# -------------------------------------------------------------------------------------------------------- figures
+
+
+def styles():
+    from analyze import BLUE, INK, MUTED, ORANGE
+    from analyze_step_decay import STYLE
+
+    more = {"identity": dict(color="#a05cc8", marker="P", linestyle=(0, (4, 2))), "direct": dict(color=MUTED, marker="*", linestyle=(0, (1, 2))),
+            "rmt": dict(color="#8a6d3b", marker="X", linestyle=(0, (4, 2))), "gist": dict(color="#c0407a", marker="p", linestyle=(0, (4, 2))),
+            "question_only": dict(color="#b0b0b0", marker=".", linestyle=(0, (1, 2)))}
+    assert {STYLE[C]["color"], STYLE[R]["color"]} == {BLUE, ORANGE} and INK
+    return STYLE | more
+
+
+def draw(ax, xs, means, lows, highs, arm, look):
+    from analyze_step_decay import LINE
+
+    ax.plot(xs, means, label=SHORT[arm], **LINE | look[arm])
+    ax.vlines(xs, lows, highs, color=look[arm]["color"], linewidth=1, alpha=0.6)
+
+
+def static_figure(study, tables, path):
+    """Recall against load, against the number of slots, and by access condition."""
+    from analyze import MUTED
+    from analyze_step_decay import new_axes
+
+    look, K0, budgets = styles(), study.cfg["primary_budget"], study.cfg["budgets"]
+    fig, axes = new_axes(3, (12.5, 4.1))
+    strict = [arm for access, arm in study.cells if access == "state" and study.seeds((access, arm))]
+    loads = sorted({r["N"] for r in tables["by_load"]})
+    for shift, arm in enumerate(strict):
+        rows = [r for r in tables["by_load"] if (r["access"], r["arm"]) == ("state", SHORT[arm]) and r["K"] in (K0, "any")]
+        x = [i + 0.05 * (shift - len(strict) / 2) for i in range(len(loads))]
+        draw(axes[0], x, *([r[k] for r in rows] for k in ("recall", "low", "high")), arm, look)
+        if arm != "identity":
+            found = [summary(study.main, study.scores("state", arm, study.seeds(("state", arm)), K)) for K in budgets]
+            draw(axes[1], [K + 0.06 * (shift - len(strict) / 2) for K in budgets], *([f[k] for f in found] for k in ("mean", "low", "high")), arm, look)
+        else:
+            level = tables["recall"][[(r["access"], r["arm"]) for r in tables["recall"]].index(("state", "Identity"))][f"K={K0}"]
+            axes[1].axhline(level, color=look[arm]["color"], linewidth=1.5, linestyle=look[arm]["linestyle"])
+    axes[0].plot(range(len(loads)), [100 / n for n in loads], color=MUTED, linewidth=1, linestyle=(0, (1, 3)))
+    axes[0].annotate("one record kept", (len(loads) - 1, 100 / loads[-1]), xytext=(-4, 9), textcoords="offset points", ha="right", fontsize=7.5, color=MUTED)
+    axes[0].set(title=f"One-vector memory, K={K0}", xticks=range(len(loads)), xticklabels=loads, xlabel="Records in the document (N)", ylabel="Recall, %", ylim=(0, 103))
+    axes[1].set(title=f"The same by slots, mean over N={', '.join(map(str, study.cfg['primary_loads']))}", xticks=budgets, xlabel="Slots before the query (K)")
+    order, labels = [a for a in ("state", "slot_kv", "vectors", "full") if any(study.seeds(c) for c in study.cells if c[0] == a)], []
+    place = 0
+    for access in order:
+        arms = [arm for a, arm in study.cells if a == access and arm != "question_only" and study.seeds((a, arm))]
+        for i, arm in enumerate(arms):
+            f = summary(study.main, study.scores(access, arm, study.seeds((access, arm)), K0))
+            axes[2].errorbar(place + i, f["mean"], yerr=[[max(0, f["mean"] - f["low"])], [max(0, f["high"] - f["mean"])]], color=look[arm]["color"],
+                             marker=look[arm]["marker"], markersize=7, linewidth=1.2)
+            axes[2].annotate(f"{f['mean']:.0f}", (place + i, f["mean"]), xytext=(6, 3), textcoords="offset points", fontsize=7.5)
+        labels.append((place + (len(arms) - 1) / 2, access))
+        place += len(arms) + 1
+    axes[2].set(title=f"By access condition, K={K0}", xticks=[x for x, _ in labels], xticklabels=[name for _, name in labels], ylim=(0, 106))
+    finish(fig, axes, look, [arm for arm in look if any(arm == b and arm != "question_only" and study.seeds((a, b)) for a, b in study.cells)], path)
+
+
+def finish(fig, axes, look, arms, path):
+    from matplotlib.lines import Line2D
+
+    handles = [Line2D([], [], label=SHORT[a], linewidth=2, markersize=6, **look[a]) for a in arms]
+    fig.legend(handles=handles, loc="outside lower center", ncols=min(10, len(handles)), frameon=False, fontsize=8.5)
+    fig.savefig(path, dpi=170)
+
+
+def edit_figure(study, tables, path):
+    """Keeping the untouched fact against taking in the new one. The number at each point is the rate of getting both right."""
+    from analyze_step_decay import new_axes
+
+    look, t0 = styles(), study.cfg["primary_step"]
+    order = [a for a in ("state", "slot_kv", "full") if any(study.seeds(c) for c in study.cells if c[0] == a)]
+    fig, axes = new_axes(len(order), (4.3 * len(order), 4.4), sharex=True, sharey=True)
+    for ax, access in zip(axes, order):
+        for a, arm in study.cells:
+            if a == access and study.seeds((a, arm)):
+                rates = {k: summary(study.main, v) for k, v in study.rates(study.predictions(a, arm, study.seeds((a, arm)), "worlds", "target", t0)).items()}
+                x, y = rates["keep"], rates["update"]
+                ax.errorbar(x["mean"], y["mean"], xerr=[[x["mean"] - x["low"]], [x["high"] - x["mean"]]], yerr=[[y["mean"] - y["low"]], [y["high"] - y["mean"]]],
+                            color=look[arm]["color"], marker=look[arm]["marker"], markersize=8, linewidth=1.2)
+                ax.annotate(f"{SHORT[arm]}, both {rates['joint']['mean']:.0f}", (x["mean"], y["mean"]), xytext=(7, 5), textcoords="offset points", fontsize=7.5)
+        ax.set(title=access, xlabel="Untouched fact still right, %", xlim=(-3, 118), ylim=(-3, 106))
+    axes[0].set_ylabel("Edited fact answered with the new value, %")
+    fig.savefig(path, dpi=170)
+
+
+def text_figure(study, tables, path):
+    from analyze_step_decay import new_axes
+
+    look, budgets = styles(), study.cfg["budgets"]
+    fig, axes = new_axes(2, (9.2, 4.1), sharey=True)
+    for ax, access in zip(axes, ("state", "full")):
+        arms = [arm for a, arm in study.cells if a == access and study.seeds((a, arm))]
+        for shift, arm in enumerate(arms):
+            seeds = study.seeds((access, arm))
+            if arm in ("identity", "direct", "question_only"):
+                level = study.scores(access, arm, seeds, study.cfg["primary_budget"]).mean() * 100
+                ax.axhline(level, color=look[arm]["color"], linewidth=1.5, linestyle=look[arm]["linestyle"])
+                ax.annotate(SHORT[arm], (budgets[-1], level), xytext=(0, 3), textcoords="offset points", ha="right", fontsize=7.5)
+                continue
+            found = [summary(study.main, study.scores(access, arm, seeds, K)) for K in budgets]
+            draw(ax, [K + 0.06 * (shift - len(arms) / 2) for K in budgets], *([f[k] for f in found] for k in ("mean", "low", "high")), arm, look)
+        ax.set(title=access, xticks=budgets, xlabel="Slots before the question (K)")
+    axes[0].set_ylabel("Exact match, %")
+    finish(fig, axes, look, [arm for arm in look if arm in CARRY_ARMS and any(b == arm and study.seeds((a, b)) for a, b in study.cells)], path)
+
+
+# --------------------------------------------------------------------------------------------------------- report
+
+TITLES = {"static": "Delayed key-value recall", "static_pretrained": "Delayed key-value recall without the shared start (pilot)", "edits": "One fact edited, another one kept", "short_squad": "Short SQuAD",
+          "short_squad_d2": "Short SQuAD with two distractor sentences", "squad_paragraph": "SQuAD paragraphs"}
+NOTES = {  # table: (heading, how to read it)
+    "recall": ("Recall by arm", "Percent of questions answered with the right token, no cue. Mean over the loads {loads}, up to four questions per document, every "
+               "document counted once. K is the number of slots before the question. One model per arm and seed serves all budgets."),
+    "contrasts": ("Paired differences", ""),
+    "by_load": ("Every load", "CSV only."),
+    "cues": ("Cues, K={K}", "The target question alone. A cue names a key before the records and never its value. A wrong cue names another key."),
+    "content": ("Does the answer follow the memory? K={K}", "The edited world is the same document with one value replaced. The last two columns compare the memory of another "
+                "document of the same load with the intact one."),
+    "positions": ("Place of the asked record", "CSV only."),
+    "readout": ("One writer, two readouts, K={K}", "A test-time intervention on the arms trained with full access: the reader keeps its positions and loses everything but the slots."),
+    "other_rules": ("Weights of one rule run with another", "The trained weights stay, only the carry changes at test time."),
+    "motion": ("Movement of the state", "CSV only."),
+    "rates": ("Rates after the edit", "Event before slot {step}, K={K}, mean over the loads {loads}. Keep: the untouched fact is right. Update: the edited fact has its new value. "
+              "Stale: it still has the old one. Joint: both facts are right."),
+    "by_step_and_load": ("Every load and event time", "CSV only."),
+    "errors": ("What the wrong answers are", "Percent of all answers."),
+    "controls": ("Control worlds", "Worlds of the same length. The question never says whether its key was edited."),
+    "forced": ("One coefficient changed at the event", "Same weights and same state before the event. The carry of this one transition is forced to 0 (as C) or 1 (as R), and everything after it is recomputed."),
+    "scores": ("Scores by arm", "Exact match after SQuAD normalization, best over the references. K is the number of slots before the question."),
+    "pairs": ("The same question under original and edited evidence, K={K}", ""),
+    "pair_contrasts": ("Differences on the pairs", ""),
+    "several_questions": ("Documents with several questions, K={K}", "All questions are read from one memory, and their answers differ."),
+    "costs": ("Cost of one document, K={K}", "Median over single documents on an otherwise idle GPU. Memory is what the reader receives."),
+    "runs": ("Runs", "")}
+CSV_ONLY = ("by_load", "positions", "motion", "by_step_and_load")
+HIDDEN = ("low", "high")
+
+
+def cost_rows(study):
+    out = []
+    for access, arm in study.cells:
+        for seed in study.cfg["seeds"]:
+            path = folder(study.cfg, access, arm, seed) / "eval" / "cost.json"
+            if path.exists():
+                out.append({"access": access, "arm": SHORT[arm], "seed": seed} | json.loads(path.read_text()))
+                break
+    return out
+
+
+def report(study, tables, figure):
+    out, cfg = report_dir(study.cfg, study.split), study.cfg
+    out.mkdir(parents=True, exist_ok=True)
+    tables = tables | {"costs": cost_rows(study), "runs": study.run_table()}
+    for name, rows in tables.items():
+        write_csv(out / f"{name}.csv", rows)
+    write_predictions(study, out / "predictions.csv.gz")
+    figure(study, tables, out / "figure.png")
+    words = {"loads": ", ".join(map(str, cfg.get("primary_loads", []))), "K": cfg["primary_budget"], "step": cfg.get("primary_step")}
+    done = [r for r in tables["runs"] if r["status"] == "done"]
+    lines = [f"# {TITLES[study.name]}: {'validation' if study.split == 'val' else 'test'} set", "",
+             f"{len(done)} of {len(tables['runs'])} planned runs are scored, on {len(study.rows):,} {'questions' if isinstance(study, Text) else 'documents'}. "
+             f"Built by `python -m recall.analyze --study {study.name} --split {study.split}` from saved predictions. "
+             "Intervals are 95% bootstrap intervals over " + ("articles." if isinstance(study, Text) else "documents within each load.")
+             + " They do not include the spread between seeds, which is listed separately.", "", "![figure](figure.png)", ""]
+    for name, rows in tables.items():
+        if rows and name not in CSV_ONLY:
+            heading, note = NOTES[name]
+            columns = [c for c in dict.fromkeys(k for r in rows for k in r) if c not in HIDDEN]
+            lines += [f"## {heading.format(**words)}", ""] + ([note.format(**words), ""] if note else []) + [table(rows, columns)]
+    also = [f"[{name}.csv]({name}.csv)" for name in CSV_ONLY if tables.get(name)] + ["[predictions.csv.gz](predictions.csv.gz)"]
+    lines += [f"Further files: {', '.join(also)}. Every table above is also a CSV file.", ""]
+    (out / "report.md").write_text("\n".join(lines))
+    print(out / "report.md")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--study", nargs="+", choices=STUDIES, default=STUDIES)
+    parser.add_argument("--split", nargs="+", choices=["val", "test"], default=["val", "test"])
+    args = parser.parse_args()
+    for name in args.study:
+        for split in args.split:
+            task = load(ROOT / "configs" / f"recall_{name}.yaml")["task"]
+            kind, tables, figure = {"static": (Static, static_tables, static_figure), "edits": (Edits, edit_tables, edit_figure)}.get(task, (Text, text_tables, text_figure))
+            study = kind(name, split)
+            if not study.data:
+                print(f"{name}, {split}: no predictions yet")
+                continue
+            report(study, tables(study), figure)
+
+
+if __name__ == "__main__":
+    main()

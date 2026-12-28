@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The restricted-recall study on GPT-2 small. Rerun the same command after an interruption: finished work is skipped.
 #   bash scripts/run_recall.sh prepare-synthetic                     # token pools, delayed recall and timed edits
-#   GPUS=0 SEEDS="17" bash scripts/run_recall.sh pilot               # strict one-vector recall and its anchors, validation only
+#   GPUS=0 SEEDS="17" bash scripts/run_recall.sh pilot               # one-vector recall without the shared start, validation only
+#   GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh start         # the shared warm-up of the synthetic tasks, one run per seed
 #   GPUS=0 SEEDS="17" bash scripts/run_recall.sh access              # every arm of delayed recall under every access rule
 #   GPUS=0 SEEDS="17" bash scripts/run_recall.sh edits               # every arm of the timed-edit task
 #   bash scripts/run_recall.sh prepare-text                          # SQuAD and the counterfactual pairs
@@ -32,12 +33,26 @@ score_test() {  # study, seed. Only reached when every run before it has finishe
   done
 }
 
+fetch() {  # path under the datasets folder, address. Skipped if the file exists in any datasets folder
+  python -c "from config import find_asset; raise SystemExit(find_asset('datasets', '$1') is None)" && return
+  local target=workspace/datasets/$1
+  mkdir -p "$(dirname "$target")"
+  curl -fL --retry 3 -o "$target.part" "$2" && mv "$target.part" "$target"
+}
+
 SEEDS=${SEEDS:-17}
 STUDIES=${STUDIES:-static edits short_squad}
 case ${1:-} in
   prepare-synthetic) python -m recall.data ;;
-  prepare-text) python -m recall.text ;;
-  pilot) for seed in $SEEDS; do cells static pilot | train_cells static "$seed"; done | python scripts/pool.py ;;
+  prepare-text)
+    for part in train dev; do fetch squad/$part-v1.1.json https://rajpurkar.github.io/SQuAD-explorer/dataset/$part-v1.1.json; done
+    for part in train dev test; do   # optional: without these files only the counterfactual pairs are missing
+      fetch faithfulness-qa/faithfulness_qa_squad_$part.jsonl \
+        "${HF_ENDPOINT:-https://huggingface.co}/datasets/Laurie/faithfulness-qa-dataset/resolve/main/data/faithfulness_qa_squad_$part.jsonl" || true
+    done
+    python -m recall.text ;;
+  pilot) for seed in $SEEDS; do cells static_pretrained arms | train_cells static_pretrained "$seed"; done | python scripts/pool.py ;;
+  start) for seed in $SEEDS; do echo "python -m recall.warmup --config configs/recall_static.yaml --seed $seed"; done | python scripts/pool.py ;;
   access) for seed in $SEEDS; do cells static arms | train_cells static "$seed"; done | python scripts/pool.py ;;
   edits) for seed in $SEEDS; do cells edits arms | train_cells edits "$seed"; done | python scripts/pool.py ;;
   text) for seed in $SEEDS; do for study in short_squad short_squad_d2 squad_paragraph; do
@@ -46,5 +61,5 @@ case ${1:-} in
     for seed in $SEEDS; do for study in $STUDIES; do cells "$study" core | train_cells "$study" "$seed"; done; done | python scripts/pool.py
     for seed in $SEEDS; do for study in $STUDIES; do cells "$study" core | score_test "$study" "$seed"; done; done | python scripts/pool.py ;;
   report) python -m recall.analyze ;;
-  *) sed -n '2,11p' "$0"; exit 1 ;;
+  *) sed -n '2,12p' "$0"; exit 1 ;;
 esac

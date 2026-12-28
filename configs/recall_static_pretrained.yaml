@@ -1,0 +1,7 @@
+# The pilot: delayed recall with the recipe of the brief and without the shared start. One-vector memories stay at 1/N here.
+inherit: recall_static.yaml
+start: null
+arms:
+  state: [coconut, residual, residual_step_decay]
+  full: [direct]
+core: {}

@@ -13,7 +13,7 @@ from torch.testing import assert_close
 from transformers import GPT2Config, GPT2LMHeadModel
 
 from backbone import GPT2Backbone
-from recall import data, evaluate, runs, text, train
+from recall import analyze, data, evaluate, runs, text, train, warmup
 from recall.data import Episode, Query, collate, edit_episode, static_episode
 from recall.model import ACCESS, CARRY_ARMS, Method, RecallModel, map_cache
 from rollout import LatentReasoner
@@ -354,8 +354,9 @@ def small(monkeypatch, tmp_path):
     for task in data.TASKS:
         data.prepare(task, POOLS, Words(), n_train=90)
 
-    def run(module, config, access, arm, *more):
-        monkeypatch.setattr(sys, "argv", ["program", "--config", str(config), "--access", access, "--arm", arm, "--seed", "17", *more])
+    def run(module, config, access=None, arm=None, *more):
+        cell = ["--access", access, "--arm", arm] if arm else []
+        monkeypatch.setattr(sys, "argv", ["program", "--config", str(config), *cell, "--seed", "17", *more])
         module.main()
 
     def config(name, task, budgets="[1, 2, 4, 6]", extrapolated="[12]", loads="[2, 4]"):
@@ -442,6 +443,62 @@ def test_edit_runs_and_the_forced_coefficient(small, access, arm):
         assert close == {"alpha0": same == "alpha0", "alpha1": same == "alpha1"}
     if arm == "identity":  # it cannot take in an event
         assert np.allclose(got["worlds.nll"][:, 0, :, 0], got["no_event.nll"][:, None, 0], atol=1e-5)
+
+
+START = """start: {{lr: 1.0e-3, batch_size: 4, updates: {updates}, loads: [2, 4], keys: 4, next_below: {below}, validate_every: 40}}
+"""
+
+
+def test_shared_start_grows_and_every_arm_continues_from_it(small, capsys):
+    run, config = small
+    path = config("started", "static")
+    text = path.read_text()
+    path.write_text(text + START.format(updates=80, below=1000))
+    with pytest.raises(SystemExit, match="recall.warmup"):
+        run(train, path, "state", "residual")
+    run(warmup, path)
+    lines = [json.loads(line) for line in (runs.start_folder(17) / "log.jsonl").read_text().splitlines()]
+    assert [(r["keys"], r["loads"]) for r in lines if "recall_by_load" not in r] == [(16, [2, 4])]  # 10 batches a level: 4, 8, 16 keys, then load 4
+    assert [r["update"] for r in lines if "recall_by_load" in r] == [40, 80] and set(lines[-1]["recall_by_load"]) == {"1", "2", "4"}
+    run(warmup, path)
+    assert "is complete" in capsys.readouterr().out
+
+    started = torch.load(runs.start_folder(17) / "start.pt", weights_only=True)
+    cfg, seen = runs.load(path), {}
+    for arm, access in (("residual", "state"), ("rmt", "vectors")):
+        model, _ = runs.build(cfg, runs.method_of(cfg, access, arm), 17)
+        assert not all(torch.equal(p, started[n]) for n, p in model.named_parameters() if n in started)
+        seen[arm] = runs.load_start(cfg, model, 17)
+        assert all(torch.equal(p, started[n]) for n, p in model.named_parameters() if n in started)
+    assert len(set(seen.values())) == 1
+    run(train, path, "state", "residual")
+    assert json.loads((runs.folder(cfg, "state", "residual", 17) / "run.json").read_text())["start_sha256"] == seen["residual"]
+
+    # Another warm-up may not be reused, and a run knows what it started from.
+    path.write_text(text + START.format(updates=80, below=0.5))
+    for module, cell in ((train, ("state", "coconut")), (warmup, ())):
+        with pytest.raises(SystemExit, match="next_below"):
+            run(module, path, *cell)
+    path.write_text(text)
+    with pytest.raises(SystemExit, match="start"):
+        run(train, path, "state", "residual")
+
+
+def test_warm_up_documents_by_hand():
+    rng, keys, values = np.random.default_rng(0), np.array(POOLS["keys"]), np.array(POOLS["values"])
+    for _ in range(20):
+        e = warmup.draw(rng, POOLS, keys[:4], values, 4, queries=3)
+        pairs = {e.document[i]: e.document[i + 2] for i in range(3, len(e.document), 4)}
+        assert e.document[:3] == [4, 5, 3] and set(pairs) == {10, 11, 12, 13} and len(set(pairs.values())) == 4
+        assert len(e.queries) == 3 and all(q.answer == [pairs[q.tokens[0]]] and q.tokens[1] == 2 for q in e.queries)
+
+
+def test_micro_batches_respect_both_limits():
+    chunk = [Episode(str(i), "", "", "", [0] * n, []) for i, n in enumerate((2, 3, 3, 4, 10, 30))]
+    sizes = lambda **cfg: [len(part) for part in train.micro_batches(chunk, cfg)]
+    assert sizes(micro_batch=4) == [4, 2] == sizes(micro_batch=4, micro_tokens=None)
+    assert sizes(micro_batch=4, micro_tokens=12) == [3, 1, 1, 1]  # 3 x 3 fits, 4 x 4 does not, and a long document goes alone
+    assert sizes(micro_batch=2, micro_tokens=1000) == [2, 2, 2]
 
 
 def test_transplanted_first_state_reproduces_the_donor(recall):
