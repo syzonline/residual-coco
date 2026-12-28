@@ -106,7 +106,7 @@ What this changes in the reading: the arms no longer have to discover binding. T
 
 **9. Edits with the document still readable: C and R at seed 43 only.** The config lists C, R and StepDecay under `full` and `slot_kv` as optional runs for seed 17. The second server
 has time left, and it trains seed 43 of the edit task. So C and R run there under `full`, next to Direct of the same seed. The other optional edit runs are left out. Queued before any
-test score was opened.
+test score was opened. If time is left after that, C, R and Direct run on Short SQuAD with two distractor sentences, seed 17.
 
 ### What the start can do before any transition is trained
 
