@@ -220,12 +220,13 @@ def pair_rows(model, tok, method, cfg):
 @torch.no_grad()
 def costs(model, tok, method, cfg, documents=30, warmup=5):
     """What one document costs at the primary budget: size of the memory, forward passes, and the time to write it and to read it with
-    one and with four questions. Median over single documents. Run it on a GPU that does nothing else."""
+    one and with four questions. Median over single documents of the highest primary load. Run it on a GPU that does nothing else."""
     rows, pools = load_rows(cfg["task"], "val"), None if cfg["task"] in VARIANTS else load_pools()
+    largest = max(cfg.get("primary_loads", [0]))
     if cfg["task"] == "static":
-        episodes = [static_episode(pools, r, "uncued", 4) for r in rows if r["load"] == 16][:documents]
+        episodes = [static_episode(pools, r, "uncued", 4) for r in rows if r["load"] == largest][:documents]
     elif cfg["task"] == "edits":
-        episodes = [edit_episode(pools, r, "target", cfg["primary_step"]) for r in rows if r["load"] == 16][:documents]
+        episodes = [edit_episode(pools, r, "target", cfg["primary_step"]) for r in rows if r["load"] == largest][:documents]
     else:
         episodes = [text_episode(tok, [r]) for r in rows[:documents]]
     markers, K, run, calls, out = model.backbone.marker_ids.tolist(), cfg["primary_budget"], model.backbone.run, [], []

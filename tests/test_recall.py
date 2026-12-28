@@ -427,6 +427,19 @@ def test_every_kind_of_memory_trains_and_scores(small, access, arm):
     if arm == "question_only":  # nothing about the document reaches the reader
         assert np.array_equal(got["cued.nll"], got["uncued.nll"][:, :1]) and np.array_equal(got["cued.nll"], got["wrong_cue.nll"])
 
+    # Cost at six slots. One cache column is 2 layers x keys and values x 32 numbers, one vector is 32 numbers, FP32 is 4 bytes.
+    cost = cost_of(run, path, access, arm)
+    document = static_episode(POOLS, next(r for r in data.load_rows("static", "val") if r["load"] == 4), "uncued", 4).document
+    numbers = {"gist": 6 * 128, "rmt": 6 * 32, "coconut": (len(document) + 1 + 6) * 128, "question_only": 0, "identity": 32}[arm]
+    assert (cost["document_tokens"], cost["memory_elements"], cost["memory_bytes"]) == (len(document) + 1, numbers, 4 * numbers)
+    assert (cost["write_passes"], cost["read_passes"]) == ({"gist": 1 + 6, "rmt": 1 + 1, "coconut": 1 + 6, "question_only": 0, "identity": 1}[arm], 1)
+    assert cost["dtype"] == (None if arm == "question_only" else "float32") and cost["documents"] == 7 - 5
+
+
+def cost_of(run, path, access, arm):
+    run(evaluate, path, access, arm, "--split", "cost")
+    return json.loads((runs.folder(runs.load(path), access, arm, 17) / "eval" / "cost.json").read_text())
+
 
 @pytest.mark.parametrize("access, arm", [("state", "coconut"), ("full", "residual"), ("slot_kv", "residual_step_decay"), ("full", "direct"), ("state", "identity")])
 def test_edit_runs_and_the_forced_coefficient(small, access, arm):
@@ -443,6 +456,8 @@ def test_edit_runs_and_the_forced_coefficient(small, access, arm):
         assert close == {"alpha0": same == "alpha0", "alpha1": same == "alpha1"}
     if arm == "identity":  # it cannot take in an event
         assert np.allclose(got["worlds.nll"][:, 0, :, 0], got["no_event.nll"][:, None, 0], atol=1e-5)
+    # Passes: the document, then five transitions with the event inside one of them, or six slots and the event in the growing cache.
+    assert cost_of(run, path, access, arm)["write_passes"] == {"identity": 1, "direct": 1 + 1}.get(arm, 1 + 5 if access == "state" else 1 + 6 + 1)
 
 
 START = """start: {{lr: 1.0e-3, batch_size: 4, updates: {updates}, loads: [2, 4], keys: 4, next_below: {below}, validate_every: 40}}
@@ -618,3 +633,5 @@ def test_text_controls_change_one_thing(recall, monkeypatch):
     assert [r["as_residual_nll"][0] for r in got["coconut"]] == pytest.approx([r["nll"][2] for r in got["residual"]], abs=2e-3)
     assert [r["as_coconut_nll"][0] for r in got["residual_first"]] == pytest.approx([r["nll"][2] for r in got["coconut"]], abs=2e-3)
     assert "as_coconut_em" not in got["coconut"][0] and not any(k.startswith("as_") for k in got["identity"][0]) and len(got["identity"]) == 4
+    cost = evaluate.costs(recall, Few(), Method("coconut", "state"), cfg, documents=3, warmup=1)
+    assert (cost["write_passes"], cost["read_passes"], cost["documents"], cost["memory_bytes"]) == (6, 1, 2, 4 * cost["memory_elements"]) and "run" not in vars(recall.backbone)
