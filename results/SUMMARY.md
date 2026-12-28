@@ -1,7 +1,7 @@
 # Why the residual does not help Coconut
 
-Status on 2026-12-27. The main study is finished: 18 GPT-2 runs, three seeds, test set scored. Two results are still being trained and will be added
-here: the third seed of the two-slot pairs, and the runs with older slots hidden ([design](gpt2_state_only/DESIGN.md)), which test the root cause directly.
+Status on 2026-12-27. The main study (18 GPT-2 runs) and the two-slot pairs (6 runs) are finished: three seeds each, test set scored. The runs with older
+slots hidden ([design](gpt2_state_only/DESIGN.md)), which test the root cause directly, are still training and will be added here.
 
 ## In short
 
@@ -12,12 +12,12 @@ it back to about Coconut's level, not above it.
 
 1. **Nothing to protect.** Every latent slot stays readable through attention, so later slots can look up earlier results without any carry.
 2. **The price.** The carried sum grows with every slot, so each new update counts for less. From slot 4 on, the input hardly changes and the slots
-   contribute little.
+   contribute little. Going from two to six slots takes Coconut from 19.9 to 22.1% and leaves Residual Coconut at 20.4%.
 3. **The early lead is not a gain.** Residual Coconut answers more questions after two slots because training moves the work forward, not because more
    work gets done.
 
-**Judgement.** Failure can be declared for GPT-2 small on GSM8K with six visible slots and this training budget, and not beyond that. Point 2 is well
-supported, point 3 as well, though partly on two seeds. Point 1 is probable, and the runs with hidden slots will support or refute it.
+**Judgement.** Failure can be declared for GPT-2 small on GSM8K with six visible slots and this training budget, and not beyond that. Points 2
+and 3 are well supported. Point 1 is probable, and the runs with hidden slots will support or refute it.
 
 ## 1. Results
 
@@ -58,7 +58,7 @@ The table shows what each arm does inside its slots. Intervals are in the report
 | | **When the answer is there** | | | | |
 | 8 | Right after 2 / 4 / 6 slots, % (test) | 10.7 / 19.7 / 22.1 | 10.8 / 19.6 / 21.6 | 12.3 / 19.9 / 21.4 | 16.7 / 19.4 / 20.4 |
 | 9 | Result of the first step readable by slot 2 / slot 6, % (validation) | 28 / 64 | 36 / 65 | 35 / 64 | 54 / 60 |
-| 10 | Right when trained with two slots, % (test, seeds 17 and 29) | 19.9 | – | – | 20.3 |
+| 10 | Right when trained with two slots, % (test) | 19.9 | – | – | 20.4 |
 
 Row 7 counts 1,319 questions at three seeds. In row 9 a result is readable if its first token is among the five most likely next tokens at one of these
 slots. For the result of another question this happens in 23 to 27% of the cases.
@@ -68,8 +68,8 @@ slots. For the result of another question this happens in 23 to 27% of the cases
 - **Attention already links Coconut's slots.** Cutting it costs C 10.4 points [7.3, 13.7]. The same cut costs R 1.4 [−0.5, 3.4], so C's loss is not just the
   shock of being cut (row 1).
 - **The answer reads the older slots directly in every arm,** even in R, whose last state contains everything before it (row 3).
-- **Where the sum cannot grow, the carry brings nothing.** Trained with two slots, R − C is +0.4 points [−1.0, 1.8]. With a single carry in six slots
-  (First) it is −0.5 [−1.7, 0.7].
+- **Where the sum cannot grow, the carry brings no clear gain.** Trained with two slots, R − C is +0.6 points [−0.6, 1.8]. With a single carry in six
+  slots, First − C is −0.5 [−1.7, 0.7].
 - **Forgetting in the state does not hold Coconut back.** Each of its updates is 11 to 17 times as large as what remains of the old state, and it is still the best arm.
 
 ### The growing sum weakens the later slots
@@ -79,6 +79,8 @@ slots. For the result of another question this happens in 23 to 27% of the cases
 - **So the later slots contribute little.** A wrong input in slot 4 costs R 2.8 points and C 14.9 (row 5). Repeating slot 4's input in the last two slots costs
   R 0.4 [−0.1, 0.8] and C 2.9 [1.9, 3.9] (row 6).
 - **This is where R falls behind.** After four slots it is level with C, −0.3 [−1.6, 1.0]. From slots 5 and 6 it gains 1.4 points less [0.3, 2.5].
+- **More slots help C and not R.** From two to six trained slots C rises from 19.9 to 22.1% and R stays at 20.4%. R − C falls by 2.3 points [0.5, 4.1]. The two
+  studies used different GPUs, but the two models of a pair always shared one.
 - **Stopping the growth undoes it.** First and StepDecay keep the first carry and drop or fade the rest. Turn, slot dependence and corrections return (rows 4 to 7).
 - **It starts early in training.** After the stage with four slots, a wrong input in slot 4 adds 0.2 nats to R's loss and 1.3 to C's (validation).
 
@@ -86,7 +88,7 @@ slots. For the result of another question this happens in 23 to 27% of the cases
 
 - **The carry does not produce it.** R, First and StepDecay compute the same function up to slot 2, yet only R answers well there (row 8). Pause passes no
   state on at all and answers 18.9% after two slots.
-- **Coconut catches up when it is trained for two slots** (row 10). At the same seeds, six-slot models stopped after two are 6.5 points apart [5.0, 8.1].
+- **Coconut catches up when it is trained for two slots** (row 10). R's lead after two slots is 6.0 points [4.6, 7.3] in the six-slot models and 0.6 in these.
 - **R finds the first result sooner, not more often.** By slot 2 it is readable in 54% of the questions, against 28% in C, which is chance level. By slot 6 it is
   60% and 64% (row 9).
 
@@ -114,6 +116,8 @@ carries: setting the third or fifth coefficient to zero changes the loss by 0.00
   is best (validation).
 - **The recovery is not certain in accuracy.** StepDecay is 1.0 point above R [−0.2, 2.1] and First 1.2 [−0.1, 2.5]. Only their answer losses are clearly
   lower, by 0.07 [0.02, 0.12] and 0.06 nats [0.01, 0.12].
+- **With two slots R is slightly ahead at every seed** (+0.4, +0.4 and +1.0 points on the test set, but −0.5 [−2.3, 1.3] on validation). A small gain from a single
+  carry cannot be excluded.
 - **Removing a link from a finished model is a rough test.** The models never trained with the cut. This is why C and R are now trained with older slots hidden.
 
 ## 5. Judgement
@@ -123,9 +127,9 @@ carries: setting the third or fifth coefficient to zero changes the loss by 0.00
 | The full carry does not improve Coconut here | Established for this setting | Worse at every seed. Neither interval allows a gain above 0.6 points |
 | A single or fading carry does not improve it either | Probable | No gain measured. For these models at most 0.7 points are possible, for new seeds up to 3.8 |
 | The growing sum weakens R's later slots | Well supported | Seen in the state, in the replaced slots and during training, and undone by both arms that stop the growth |
-| This is why R ends below C | Probable | The gap opens in slots 5 and 6, where R's input has almost stopped moving |
-| R's early lead is not extra work | Well supported | Three arms share the function up to slot 2 and only R leads there. A two-slot Coconut catches up (two seeds) |
-| Attention makes the carry superfluous | Probable, direct test running | Removed links, and no gain where the sum cannot grow |
+| This is why R ends below C | Probable | The gap opens in slots 5 and 6, where R's input has almost stopped moving. There is no such gap between models trained with two slots |
+| R's early lead is not extra work | Well supported | Three arms share the function up to slot 2 and only R leads there. A two-slot Coconut catches up |
+| Attention makes the carry superfluous | Probable, direct test running | Removed links, and no clear gain where the sum cannot grow |
 | The same holds for other models, tasks or longer training | Unknown | Not tested |
 
 **What the data support:** "On GPT-2 small and GSM8K, carrying the raw state across six latent slots does not improve Coconut (−1.7 points on the test set, 95% interval
@@ -162,7 +166,7 @@ over Pause, while written steps score 10 points more. What the later slots compu
 | Path | Content |
 |---|---|
 | `gpt2_step_decay/` | main study: [design and predictions](gpt2_step_decay/DESIGN.md), `test/`, `val/` |
-| `gpt2_step_decay_native2/` | C and R trained with two slots, so far seeds 17 and 29 |
+| `gpt2_step_decay_native2/` | C and R trained with two slots in every stage |
 | `gpt2_state_only/` | C and R with older slots hidden: [design and predictions](gpt2_state_only/DESIGN.md), runs in progress |
 | `<study>/<split>/report.md` | all tables with intervals. Each is also a CSV |
 | `<study>/<split>/predictions.jsonl.gz` | every scored answer with arm, seed, rule, slots and intervention |

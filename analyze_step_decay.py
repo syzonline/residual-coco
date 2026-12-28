@@ -358,29 +358,22 @@ def archive_rows(runs):
     return out
 
 
-def native_rows(runs):
-    """Two slots trained natively against six-slot models of the same seeds stopped after two."""
-    out, matched = [], {"seeds": runs.seeds((C, "core"), (R, "core"))}
-    six = Runs(load_config(ROOT / "configs" / "gpt2_step_decay.yaml") | matched, runs.split)
-    for name, source, cond in (("trained with 2 slots", runs, "core"), ("trained with 6 slots, stopped after 2", six, "K2"),
-                               ("trained with 6 slots, all used", six, "core")):
-        found = difference(source, [(1, R, cond), (-1, C, cond)])
-        out.append({"models": name, "C": mean_em(source, C, cond), "R": mean_em(source, R, cond)}
-                   | ({"R − C, pp": found["EM, pp"], "95% CI": found["95% CI"], "per seed": found["per seed"]} if found else {"95% CI": "pending"}))
-    return out
+def against_main(runs, settings):
+    """R − C of this study next to R − C of the main one at the same seeds, and the first row minus the last.
 
-
-def visibility_rows(runs):
-    """R − C with older slots hidden next to R − C with every slot visible, for the same seeds, and the difference of the two."""
-    both, main = copy(runs), Runs(load_config(ROOT / "configs" / "gpt2_step_decay.yaml") | {"seeds": runs.cfg["seeds"]}, runs.split)
-    both.rows = runs.rows | {(f"{arm}, visible", seed, cond): rows for (arm, seed, cond), rows in main.rows.items()}
-    hidden, visible = ([(1, f"{R}{tail}", "core"), (-1, f"{C}{tail}", "core")] for tail in ("", ", visible"))
-    out = []
-    for label, tail, terms in (("only the newest", "", hidden), ("all of them", ", visible", visible)):
-        ems = {SHORT[arm]: mean_em(both, f"{arm}{tail}", "core") for arm in (C, R)}
-        out.append({"slots that later slots and the answer see": label} | ems | (difference(both, terms) or {"95% CI": "pending"}))
-    change = difference(both, hidden + [(-w, arm, cond) for w, arm, cond in visible]) or {"95% CI": "pending"}
-    return out + [{"slots that later slots and the answer see": "first row minus second"} | {k: v for k, v in change.items() if "right" not in k}]
+    settings = [(label, taken from the main study, condition), ...].
+    """
+    both, seeds = copy(runs), {"seeds": runs.seeds((C, "core"), (R, "core"))}
+    main = Runs(load_config(ROOT / "configs" / "gpt2_step_decay.yaml") | seeds, runs.split)
+    both.rows = runs.rows | {(f"{arm}, main", seed, cond): rows for (arm, seed, cond), rows in main.rows.items()}
+    named = lambda found: {k.replace("EM, pp", "R − C, pp"): v for k, v in (found or {"95% CI": "pending"}).items()}
+    out, terms = [], []
+    for label, from_main, cond in settings:
+        c, r = (f"{arm}, main" if from_main else arm for arm in (C, R))
+        terms.append([(1, r, cond), (-1, c, cond)])
+        out.append({"models": label, "C": mean_em(both, c, cond), "R": mean_em(both, r, cond)} | named(difference(both, terms[-1])))
+    change = named(difference(both, terms[0] + [(-w, arm, cond) for w, arm, cond in terms[-1]]))
+    return out + [{"models": "first row minus last"} | {k: v for k, v in change.items() if "right" not in k}]
 
 
 # ------------------------------------------------------------------------------------------------------- output
@@ -539,8 +532,9 @@ def write_report(cfg, split):
         "source questions. The first interval is conditional on these trained models. The one over seeds covers the luck of a training run instead "
         "(Student's t on three per-seed differences). An interval that covers zero does not show equality.")
     if hidden:
-        add("visibility", "Older slots hidden or visible", visibility_rows(runs), "Same seeds, rows, updates, GPU and precision. If the carry matters as a "
-            "memory, R − C must be higher when it is the only one.")
+        settings = [("only the newest slot is visible", False, "core"), ("every slot is visible", True, "core")]
+        add("visibility", "Older slots hidden or visible", against_main(runs, settings), "Same seeds, rows, updates, GPU and precision. If the carry "
+            "matters as a memory, R − C must be higher when it is the only one.")
     if K > 2:
         add("late_slots", "Do the later slots help?", late_rows(runs, K), f"G_late is EM at {K} slots minus EM at 2. H_2 is EM at {K} slots minus EM "
             f"when slots 3 to {K} repeat the input of slot 2. No model here was trained to stop at 2 slots, and stopping early moves the end marker.")
@@ -577,7 +571,10 @@ def write_report(cfg, split):
     add("reference_steps", "By number of reference steps (exploratory)", step_rows(runs, np.array([steps[i] for i in sorted(steps)])),
         "The number of written steps is not a measure of the reasoning a question needs.")
     if cfg["name"] == "gpt2_step_decay_native2":
-        add("two_slots", "Two slots: trained that way, or a longer model stopped early", native_rows(runs))
+        settings = [("trained with 2 slots", False, "core"), ("trained with 6 slots, stopped after 2", True, "K2"),
+                    ("trained with 6 slots, all used", True, "core")]
+        add("two_slots", "Two slots: trained that way, or a longer model stopped early", against_main(runs, settings), "Same seeds, rows and updates. The two-slot "
+            "pairs were trained on a V100S in FP32, the others on a 4090 in BF16. Both models of a pair share a GPU, so compare R − C between the rows, not the accuracies.")
     add("cost", "Training and inference cost", cost_rows(cfg, split), "Training hours are wall time. `0,0,0,0` means that four runs shared the GPU, so "
         "compare hours only between equal settings and on the same GPU. Inference was timed with nothing else running.")
     if split == "val" and cfg["name"] == "gpt2_step_decay":

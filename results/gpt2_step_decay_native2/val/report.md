@@ -9,8 +9,8 @@ Only seeds with every cell of a comparison enter it.
 | arm | seed 17 | seed 29 | seed 43 |
 |---|---|---|---|
 | Explicit CoT | done | done | done |
-| C | done | done | pending |
-| R | done | done | pending |
+| C | done | done | done |
+| R | done | done | done |
 
 ## Accuracy at the trained number of slots
 
@@ -18,8 +18,8 @@ Greedy numeric exact match. Malformed and truncated answers count as wrong. Answ
 
 | arm | slots | seeds | EM % | per seed | seed SD | answer NLL | malformed % | truncated % | new tokens |
 |---|---|---|---|---|---|---|---|---|---|
-| C | 2 | 2 | 22.10 | 23.2 / 21.0 | 1.56 | 3.72 | 0.00 | 0.00 | 3.26 |
-| R | 2 | 2 | 21.10 | 21.4 / 20.8 | 0.42 | 3.66 | 0.10 | 0.00 | 3.23 |
+| C | 2 | 3 | 21.60 | 23.2 / 21.0 / 20.6 | 1.40 | 3.70 | 0.00 | 0.00 | 3.25 |
+| R | 2 | 3 | 21.13 | 21.4 / 20.8 / 21.2 | 0.31 | 3.66 | 0.07 | 0.00 | 3.22 |
 | Explicit CoT | 0 | 3 | 31.67 | 29.8 / 31.8 / 33.4 | 1.80 | – | 0.00 | 0.20 | 31.72 |
 
 ## Paired differences
@@ -28,7 +28,7 @@ Validation only: the primary endpoint is the first row on the test set. Question
 
 | role | difference | seeds | EM, pp | 95% CI | per seed | seed SD | 95% CI over seeds | only first right | only second right | answer NLL | NLL 95% CI |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| primary | R − C | 2 | -1.00 | [-3.2, 1.2] | -1.8 / -0.2 | 1.13 | – | 60 | 70 | -0.07 | [-0.16, 0.03] |
+| primary | R − C | 3 | -0.47 | [-2.3, 1.3] | -1.8 / -0.2 / +0.6 | 1.22 | [-3.5, 2.6] | 97 | 104 | -0.03 | [-0.11, 0.04] |
 
 ## Exact match by slots used (%)
 
@@ -36,8 +36,8 @@ Budgets above 2 are extrapolation.
 
 | arm | K=0 | K=1 | K=2 | K=4 (extrapolated) | K=6 (extrapolated) | K=8 (extrapolated) | K=12 (extrapolated) |
 |---|---|---|---|---|---|---|---|
-| C | 10.80 | 13.20 | 22.10 | 20.70 | 17.40 | 15.60 | 12.80 |
-| R | 11.70 | 16.50 | 21.10 | 19.80 | 18.40 | 16.50 | 14.00 |
+| C | 10.13 | 12.27 | 21.60 | 20.13 | 17.33 | 15.67 | 12.27 |
+| R | 11.40 | 15.60 | 21.13 | 20.40 | 18.93 | 16.87 | 14.53 |
 
 ## Exact match with slot inputs replaced (%)
 
@@ -45,8 +45,8 @@ Budgets above 2 are extrapolation.
 
 | arm | own | x1 in all | other question | other in 1 | other in 2 |
 |---|---|---|---|---|---|
-| C | 22.10 | 13.40 | 3.70 | 20.20 | 5.50 |
-| R | 21.10 | 17.60 | 5.90 | 20.10 | 6.90 |
+| C | 21.60 | 12.53 | 3.93 | 19.00 | 5.20 |
+| R | 21.13 | 16.67 | 5.33 | 20.33 | 6.27 |
 
 ## Trained rule by inference rule (EM %)
 
@@ -54,17 +54,17 @@ Fixed weights within a row. A swapped rule is a distribution shift, so this does
 
 | trained as | run as C | run as R | run as First | run as StepDecay |
 |---|---|---|---|---|
-| C | 22.10 | 19.40 | 19.40 | 19.40 |
-| R | 19.60 | 21.10 | 21.10 | 21.10 |
+| C | 21.60 | 19.27 | 19.27 | 19.27 |
+| R | 19.67 | 21.13 | 21.13 | 21.13 |
 
 ## One changed coefficient, later slots recomputed
 
-Difference to the native coefficient at the same transition, on the fixed validation subset. Prompt, weights, earlier slots and slot count are shared. Check: over 1024 rollouts the native branch repeats the uninterrupted one with a largest NLL gap of 0.0e+00 and 0 different answers.
+Difference to the native coefficient at the same transition, on the fixed validation subset. Prompt, weights, earlier slots and slot count are shared. Check: over 1536 rollouts the native branch repeats the uninterrupted one with a largest NLL gap of 0.0e+00 and 0 different answers.
 
 | weights | transition | native alpha | alpha used | seeds | questions | NLL change | NLL 95% CI | EM change, pp | EM 95% CI | turn of next input, deg |
 |---|---|---|---|---|---|---|---|---|---|---|
-| C | 1 | 0 | 1 | 2 | 256 | 0.30 | [0.20, 0.41] | -3.91 | [-6.6, -1.4] | 16.46 |
-| R | 1 | 1 | 0 | 2 | 256 | 0.07 | [0.01, 0.13] | -0.98 | [-3.1, 1.2] | 15.47 |
+| C | 1 | 0 | 1 | 3 | 256 | 0.25 | [0.16, 0.34] | -2.99 | [-5.3, -0.8] | 15.74 |
+| R | 1 | 1 | 0 | 3 | 256 | 0.04 | [-0.01, 0.09] | -0.52 | [-2.3, 1.3] | 15.12 |
 
 ## Scale and motion of each transition (medians)
 
@@ -72,8 +72,8 @@ Effective carry b = (1 − alpha)(x + p) + alpha s, so that the next state is b 
 
 | arm | transition | alpha | RMS s | RMS b | RMS D | r, update / carry | q, its orthogonal part | cos(D, b) | turn of input, deg |
 |---|---|---|---|---|---|---|---|---|---|
-| C | 1 → 2 | 0 | 25.49 | 1.88 | 21.17 | 11.56 | 11.52 | 0.07 | 36.62 |
-| R | 1 → 2 | 1 | 17.44 | 17.44 | 22.07 | 1.28 | 0.70 | 0.84 | 41.69 |
+| C | 1 → 2 | 0 | 25.13 | 1.87 | 22.04 | 11.95 | 11.92 | 0.07 | 35.47 |
+| R | 1 → 2 | 1 | 17.46 | 17.46 | 22.19 | 1.29 | 0.71 | 0.84 | 39.02 |
 
 ## Validation after each epoch
 
@@ -81,8 +81,8 @@ One value per seed, the loss in nats per token. 4.2 is the second epoch of stage
 
 | arm | loss 1.1 | loss 2.1 | loss 3.1 | loss 4.1 | loss 4.2 | EM % 4.1 | EM % 4.2 |
 |---|---|---|---|---|---|---|---|
-| C | 0.540 / 0.548 | 0.712 / 0.706 | 0.940 / 0.912 | 1.242 / 1.219 | 1.288 / 1.230 | 18.8 / 20.8 | 23.2 / 21.0 |
-| R | 0.531 / 0.539 | 0.731 / 0.719 | 0.946 / 0.931 | 1.240 / 1.220 | 1.236 / 1.237 | 18.6 / 19.2 | 21.4 / 20.8 |
+| C | 0.540 / 0.548 / 0.531 | 0.712 / 0.706 / 0.716 | 0.940 / 0.912 / 0.916 | 1.242 / 1.219 / 1.227 | 1.288 / 1.230 / 1.234 | 18.8 / 20.8 / 20.6 | 23.2 / 21.0 / 19.2 |
+| R | 0.531 / 0.539 / 0.533 | 0.731 / 0.719 / 0.721 | 0.946 / 0.931 / 0.922 | 1.240 / 1.220 / 1.241 | 1.236 / 1.237 / 1.234 | 18.6 / 19.2 / 18.2 | 21.4 / 20.8 / 21.2 |
 
 ## By number of reference steps (exploratory)
 
@@ -90,18 +90,21 @@ The number of written steps is not a measure of the reasoning a question needs.
 
 | reference steps | questions | C | R | R − C, pp |
 |---|---|---|---|---|
-| 0-1 | 32 | 25.00 | 23.44 | -1.56 [-10.9, 7.8] |
-| 2 | 155 | 38.39 | 34.84 | -3.55 [-8.1, 1.0] |
-| 3 | 140 | 20.71 | 21.43 | +0.71 [-3.6, 5.0] |
-| 4+ | 173 | 8.09 | 8.09 | +0.00 [-2.9, 2.9] |
+| 0-1 | 32 | 25.00 | 20.83 | -4.17 [-11.5, 3.1] |
+| 2 | 155 | 37.85 | 35.91 | -1.94 [-5.8, 1.9] |
+| 3 | 140 | 20.24 | 21.19 | +0.95 [-2.4, 4.3] |
+| 4+ | 173 | 7.51 | 7.90 | +0.39 [-2.1, 2.9] |
 
 ## Two slots: trained that way, or a longer model stopped early
 
-| models | C | R | R − C, pp | 95% CI | per seed |
-|---|---|---|---|---|---|
-| trained with 2 slots | 22.10 | 21.10 | -1.00 | [-3.2, 1.2] | -1.8 / -0.2 |
-| trained with 6 slots, stopped after 2 | 13.70 | 18.00 | 4.30 | [1.9, 6.7] | +4.8 / +3.8 |
-| trained with 6 slots, all used | 24.80 | 23.10 | -1.70 | [-4.1, 0.7] | -3.0 / -0.4 |
+Same seeds, rows and updates. The two-slot pairs were trained on a V100S in FP32, the others on a 4090 in BF16. Both models of a pair share a GPU, so compare R − C between the rows, not the accuracies.
+
+| models | C | R | seeds | R − C, pp | 95% CI | per seed | seed SD | 95% CI over seeds | only first right | only second right | answer NLL | NLL 95% CI |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| trained with 2 slots | 21.60 | 21.13 | 3 | -0.47 | [-2.3, 1.3] | -1.8 / -0.2 / +0.6 | 1.22 | [-3.5, 2.6] | 97 | 104 | -0.03 | [-0.11, 0.04] |
+| trained with 6 slots, stopped after 2 | 12.80 | 18.47 | 3 | 5.67 | [3.5, 7.9] | +4.8 / +3.8 / +8.4 | 2.42 | [-0.3, 11.7] | 147 | 62 | -0.38 | [-0.51, -0.26] |
+| trained with 6 slots, all used | 23.93 | 22.53 | 3 | -1.40 | [-3.5, 0.7] | -3.0 / -0.4 / -0.8 | 1.40 | [-4.9, 2.1] | 112 | 133 | 0.08 | [-0.01, 0.17] |
+| first row minus last | – | – | 3 | 0.93 | [-1.9, 3.7] | +1.2 / +0.2 / +1.4 | 0.64 | [-0.7, 2.5] | – | – | -0.12 | [-0.23, 0.00] |
 
 ## Training and inference cost
 
@@ -109,8 +112,8 @@ Training hours are wall time. `0,0,0,0` means that four runs shared the GPU, so 
 
 | arm | GPU | runs | updates | training hours | GPUs setting | peak GB |
 |---|---|---|---|---|---|---|
-| C | Tesla V100S-PCIE-32GB | 2 | 30130 | 7.06 | 0,0 with MPS | 13.77 |
-| R | Tesla V100S-PCIE-32GB | 2 | 30130 | 7.06 | 0,0 with MPS | 13.77 |
+| C | Tesla V100S-PCIE-32GB | 3 | 30130 | 7.06 | 0,0 with MPS | 13.77 |
+| R | Tesla V100S-PCIE-32GB | 3 | 30130 | 7.06 | 0,0 with MPS | 13.77 |
 | Explicit CoT | NVIDIA GeForce RTX 4090 | 3 | 12052 | 0.79 | not recorded | 20.08 |
 
 ![Exact match by slots used](horizons.png)

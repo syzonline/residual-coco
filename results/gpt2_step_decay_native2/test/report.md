@@ -9,8 +9,8 @@ Only seeds with every cell of a comparison enter it.
 | arm | seed 17 | seed 29 | seed 43 |
 |---|---|---|---|
 | Explicit CoT | done | done | done |
-| C | done | done | pending |
-| R | done | done | pending |
+| C | done | done | done |
+| R | done | done | done |
 
 ## Accuracy at the trained number of slots
 
@@ -18,8 +18,8 @@ Greedy numeric exact match. Malformed and truncated answers count as wrong. Answ
 
 | arm | slots | seeds | EM % | per seed | seed SD | answer NLL | malformed % | truncated % | new tokens |
 |---|---|---|---|---|---|---|---|---|---|
-| C | 2 | 2 | 19.94 | 19.0 / 20.8 | 1.29 | 3.71 | 0.00 | 0.00 | 3.25 |
-| R | 2 | 2 | 20.32 | 19.4 / 21.2 | 1.29 | 3.66 | 0.00 | 0.00 | 3.22 |
+| C | 2 | 3 | 19.86 | 19.0 / 20.8 / 19.7 | 0.92 | 3.68 | 0.00 | 0.00 | 3.24 |
+| R | 2 | 3 | 20.44 | 19.4 / 21.2 / 20.7 | 0.94 | 3.67 | 0.00 | 0.00 | 3.21 |
 | Explicit CoT | 0 | 3 | 32.35 | 31.6 / 33.1 / 32.4 | 0.72 | – | 0.00 | 0.10 | 32.22 |
 
 ## Paired differences
@@ -28,7 +28,7 @@ The first row is the primary endpoint of the study. Question means over the matc
 
 | role | difference | seeds | EM, pp | 95% CI | per seed | seed SD | 95% CI over seeds | only first right | only second right | answer NLL | NLL 95% CI |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| primary | R − C | 2 | 0.38 | [-1.0, 1.8] | +0.4 / +0.4 | 0.00 | – | 181 | 171 | -0.04 | [-0.10, 0.02] |
+| primary | R − C | 3 | 0.58 | [-0.6, 1.8] | +0.4 / +0.4 / +1.0 | 0.35 | [-0.3, 1.5] | 295 | 272 | -0.01 | [-0.06, 0.04] |
 
 ## Exact match by slots used (%)
 
@@ -36,8 +36,8 @@ Budgets above 2 are extrapolation.
 
 | arm | K=0 | K=1 | K=2 | K=4 (extrapolated) | K=6 (extrapolated) | K=8 (extrapolated) | K=12 (extrapolated) |
 |---|---|---|---|---|---|---|---|
-| C | 9.78 | 11.07 | 19.94 | 17.97 | 16.00 | 14.75 | 12.05 |
-| R | 11.87 | 15.54 | 20.32 | 18.80 | 16.91 | 15.66 | 12.89 |
+| C | 9.81 | 11.20 | 19.86 | 17.84 | 15.85 | 14.51 | 11.93 |
+| R | 11.12 | 14.73 | 20.44 | 19.11 | 17.29 | 15.97 | 13.29 |
 
 ## Exact match with slot inputs replaced (%)
 
@@ -45,8 +45,8 @@ Budgets above 2 are extrapolation.
 
 | arm | own | x1 in all | other question | other in 1 | other in 2 |
 |---|---|---|---|---|---|
-| C | 19.94 | 11.52 | 4.32 | 17.93 | 4.55 |
-| R | 20.32 | 15.92 | 4.25 | 18.08 | 5.69 |
+| C | 19.86 | 11.68 | 4.35 | 17.94 | 4.60 |
+| R | 20.44 | 14.91 | 4.12 | 18.09 | 5.41 |
 
 ## By number of reference steps (exploratory)
 
@@ -54,18 +54,21 @@ The number of written steps is not a measure of the reasoning a question needs.
 
 | reference steps | questions | C | R | R − C, pp |
 |---|---|---|---|---|
-| 0-1 | 83 | 19.88 | 21.08 | +1.20 [-4.2, 6.6] |
-| 2 | 357 | 38.10 | 36.27 | -1.82 [-4.8, 1.3] |
-| 3 | 364 | 18.13 | 20.05 | +1.92 [-1.0, 4.8] |
-| 4+ | 515 | 8.64 | 9.32 | +0.68 [-1.1, 2.5] |
+| 0-1 | 83 | 22.49 | 20.08 | -2.41 [-7.6, 2.8] |
+| 2 | 357 | 36.97 | 37.35 | +0.37 [-2.2, 3.0] |
+| 3 | 364 | 17.77 | 20.33 | +2.56 [0.2, 4.9] |
+| 4+ | 515 | 9.06 | 8.87 | -0.19 [-1.6, 1.2] |
 
 ## Two slots: trained that way, or a longer model stopped early
 
-| models | C | R | R − C, pp | 95% CI | per seed |
-|---|---|---|---|---|---|
-| trained with 2 slots | 19.94 | 20.32 | 0.38 | [-1.0, 1.8] | +0.4 / +0.4 |
-| trained with 6 slots, stopped after 2 | 10.05 | 16.57 | 6.52 | [5.0, 8.1] | +6.4 / +6.6 |
-| trained with 6 slots, all used | 21.76 | 20.51 | -1.25 | [-2.7, 0.3] | -1.7 / -0.8 |
+Same seeds, rows and updates. The two-slot pairs were trained on a V100S in FP32, the others on a 4090 in BF16. Both models of a pair share a GPU, so compare R − C between the rows, not the accuracies.
+
+| models | C | R | seeds | R − C, pp | 95% CI | per seed | seed SD | 95% CI over seeds | only first right | only second right | answer NLL | NLL 95% CI |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| trained with 2 slots | 19.86 | 20.44 | 3 | 0.58 | [-0.6, 1.8] | +0.4 / +0.4 / +1.0 | 0.35 | [-0.3, 1.5] | 295 | 272 | -0.01 | [-0.06, 0.04] |
+| trained with 6 slots, stopped after 2 | 10.66 | 16.65 | 3 | 5.99 | [4.6, 7.3] | +6.4 / +6.6 / +4.9 | 0.92 | [3.7, 8.3] | 408 | 171 | -0.32 | [-0.39, -0.24] |
+| trained with 6 slots, all used | 22.11 | 20.42 | 3 | -1.69 | [-2.9, -0.4] | -1.7 / -0.8 / -2.6 | 0.91 | [-4.0, 0.6] | 273 | 340 | 0.10 | [0.04, 0.15] |
+| first row minus last | – | – | 3 | 2.27 | [0.5, 4.1] | +2.1 / +1.1 / +3.6 | 1.22 | [-0.8, 5.3] | – | – | -0.11 | [-0.18, -0.03] |
 
 ## Training and inference cost
 
@@ -73,8 +76,8 @@ Training hours are wall time. `0,0,0,0` means that four runs shared the GPU, so 
 
 | arm | GPU | runs | updates | training hours | GPUs setting | peak GB | ms per question, batch 1 | ms per question, batch 32 |
 |---|---|---|---|---|---|---|---|---|
-| C | Tesla V100S-PCIE-32GB | 2 | 30130 | 7.06 | 0,0 with MPS | 13.77 | 45.46 | 3.76 |
-| R | Tesla V100S-PCIE-32GB | 2 | 30130 | 7.06 | 0,0 with MPS | 13.77 | 44.84 | 3.75 |
+| C | Tesla V100S-PCIE-32GB | 3 | 30130 | 7.06 | 0,0 with MPS | 13.77 | 46.37 | 3.77 |
+| R | Tesla V100S-PCIE-32GB | 3 | 30130 | 7.06 | 0,0 with MPS | 13.77 | 45.61 | 3.76 |
 | Explicit CoT | NVIDIA GeForce RTX 4090 | 3 | 12052 | 0.79 | not recorded | 20.08 | 205.50 | 14.74 |
 
 ![Exact match by slots used](horizons.png)
