@@ -80,10 +80,12 @@ def test_static_report(small, reports):  # noqa: F811
 
     def perfect(arrays):
         arrays["uncued.pred"] = np.repeat(np.where(gold == -2, -1, gold)[..., None], 5, 2)
+        arrays["shared.pred"] = np.repeat(gold[:, :1, None], 4, 2)
 
     def one_slot_only(arrays):  # right with one slot, and afterwards only for the first of the four facts of a long document
         perfect(arrays)
         arrays["uncued.pred"][loads == 4, 1:, 1:] = 0
+        arrays["shared.pred"][:, :, 1:] = 0
 
     folders = {arm: runs.folder(cfg, "state", arm, 17) for arm in ("coconut", "residual")}
     rewrite(folders["residual"], perfect)
@@ -102,6 +104,8 @@ def test_static_report(small, reports):  # noqa: F811
     four = only(read("by_load"), access="state", arm="C", N="4", K="6")
     assert four["recall"] == "25.0" and float(four["other value of the document"]) + float(four["not in the document"]) == pytest.approx(75)
     assert {r["access"] for r in read("readout")} == {"full"} and {r["run with the rule of"] for r in read("other_rules")} == {"C", "R", "StepDecay", "First"}
+    mean_updates = {r["arm"]: [r["as trained, K=6"], r["mean updates, K=2"], r["mean updates, K=6"], r["mean updates − as trained, K=6"]] for r in read("shared_updates")}
+    assert mean_updates == {"C": ["100.0", "0.0", "0.0", "-100.0 [-100.0, -100.0]"], "R": ["100.0", "100.0", "100.0", "+0.0 [0.0, 0.0]"]}
     states = {(r["access"], r["arm"], r["seed"]): r["status"] for r in read("runs")}
     assert states["state", "R", "29"] == "done" and ("state", "Identity", "29") not in states  # only the core arms are planned at every seed
 
@@ -129,6 +133,7 @@ def test_edit_report(small, reports):  # noqa: F811
     def answers(kept, edited):  # to "what is A" and "what is B" in the target world with the event before slot 3
         def change(arrays):
             arrays["worlds.pred"][:, 0, 1] = np.stack([kept, edited], 1)
+            arrays["shared_event.pred"] = np.stack([kept, b], 1)  # without an update of its own the memory still holds the old value
         return change
 
     mixed_a, mixed_b = a.copy(), new.copy()  # seven documents: 4 both right, then a mix-up, a stale value, and nonsense
@@ -147,6 +152,8 @@ def test_edit_report(small, reports):  # noqa: F811
     assert float(only(read("contrasts"), difference="R − C", rate="update")["points"]) == pytest.approx(-200 / 7)
     forced = {(r["arm"], r["coefficient at the event"]): r for r in read("forced")}
     assert set(forced) == {(arm, k) for arm in ("C", "R") for k in ("as trained", "forced to 0", "forced to 1")}
+    event = only(read("shared_updates"), arm="R", **{"mean update used": "at the event only"})
+    assert [round(float(event[k]) * 7 / 100, 6) for k in ("keep", "update", "stale", "joint")] == [5, 0, 7, 0] and len(read("shared_updates")) == 2 * 3
 
 
 def test_text_report(small, reports, tmp_path):  # noqa: F811

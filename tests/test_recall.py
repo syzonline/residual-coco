@@ -412,6 +412,7 @@ def test_train_resume_reload_and_score(small, monkeypatch, capsys):
     same = got["uncued.nll"][:, 0, :4]
     assert np.allclose(got["run_as_residual_first.nll"][:, 0, :2], same[:, :2]) and not np.allclose(got["run_as_coconut.nll"][:, 0, 1:], same[:, 1:])
     assert np.allclose(got["run_as_coconut.nll"][:, 0, 0], same[:, 0])
+    assert np.allclose(got["shared.nll"][:, 0, 0], same[:, 0]) and not np.allclose(got["shared.nll"][:, 0, 1:], same[:, 1:])
     assert got["motion"].shape == (21, 11, 3) and np.isnan(got["motion"][:, -1, 2]).all() and np.isfinite(got["motion"][:, :-1]).all()
 
 
@@ -454,6 +455,7 @@ def test_edit_runs_and_the_forced_coefficient(small, access, arm):
         same = {"coconut": "alpha0", "residual": "alpha1"}.get(arm)
         close = {a: np.allclose(got[f"{a}.nll"], target, atol=1e-4) for a in ("alpha0", "alpha1")}
         assert close == {"alpha0": same == "alpha0", "alpha1": same == "alpha1"}
+    assert ("shared_event.pred" in got) == ("shared_rest.pred" in got) == (access == "state" and arm in CARRY_ARMS)
     if arm == "identity":  # it cannot take in an event
         assert np.allclose(got["worlds.nll"][:, 0, :, 0], got["no_event.nll"][:, None, 0], atol=1e-5)
     # Passes: the document, then five transitions with the event inside one of them, or six slots and the event in the growing cache.
@@ -517,6 +519,23 @@ def test_micro_batches_respect_both_limits():
     assert sizes(micro_batch=4) == [4, 2] == sizes(micro_batch=4, micro_tokens=None)
     assert sizes(micro_batch=4, micro_tokens=12) == [3, 1, 1, 1]  # 3 x 3 fits, 4 x 4 does not, and a long document goes alone
     assert sizes(micro_batch=2, micro_tokens=1000) == [2, 2, 2]
+
+
+@pytest.mark.parametrize("arm, alphas", [("coconut", [0] * 5), ("residual", [1] * 5), ("residual_first", [1, 0, 0, 0, 0]), ("residual_step_decay", [1, 0.5, 0.25, 0.125, 0.0625])])
+def test_mean_updates_leave_only_the_carry(recall, arm, alphas):
+    """If all documents get the mean update, the difference between two of them is multiplied by alpha at every transition and nothing else happens to it."""
+    method, s1 = Method(arm, "state"), 3 * torch.randn(3, 32, generator=torch.Generator().manual_seed(5))
+    own = recall.strict_states(s1, method, {}, 6)
+    states = recall.strict_states(s1, method, {}, 6, shared=range(1, 6))
+    gap = s1[0] - s1[2]
+    for s, alpha in zip(states[1:], alphas):
+        gap = alpha * gap
+        assert_close(s[0] - s[2], gap, atol=2e-4, rtol=1e-4)
+    assert_close(states[1].mean(0), own[1].mean(0), atol=1e-4, rtol=1e-4)
+    late = recall.strict_states(s1, method, {}, 6, shared=(4,))
+    assert all(torch.equal(a, b) for a, b in zip(late[:4], own[:4])) and not torch.allclose(late[4], own[4])
+    with pytest.raises(AssertionError):
+        recall.write(Method(arm, "full"), **collate(episodes(), MARKERS, PAD)["write"], shared=(1,))
 
 
 def test_transplanted_first_state_reproduces_the_donor(recall):

@@ -185,7 +185,7 @@ class Static(Study):
 def static_tables(study):
     K0, budgets, out = study.cfg["primary_budget"], study.cfg["budgets"], {}
     present = [c for c in study.cells if study.seeds(c)]
-    recall, by_load, cues, content, places, readouts, crossed = [], [], [], [], [], [], []
+    recall, by_load, cues, content, places, readouts, crossed, shared = [], [], [], [], [], [], [], []
     for access, arm in present:
         seeds, name = study.seeds((access, arm)), {"access": access, "arm": SHORT[arm]}
         score = lambda K, **kw: study.scores(access, arm, seeds, K, **kw)
@@ -219,8 +219,13 @@ def static_tables(study):
             if f"run_as_{other}.pred" in study.data[access, arm, seeds[0]]:
                 crossed.append(name | {"run with the rule of": SHORT[other], "seeds": len(seeds)} | {
                     f"K={K}": float(study.main.mean(study.scores(access, arm, seeds, K, f"run_as_{other}")).mean() * 100) for K in budgets})
+        if all("shared.pred" in study.data[access, arm, s] for s in seeds):
+            own, mean = (target(study, access, arm, seeds, K0, c) for c in ("uncued", "shared"))
+            shared.append(name | {"seeds": len(seeds), f"as trained, K={K0}": float(study.main.mean(own).mean() * 100)} | {
+                f"mean updates, K={K}": float(study.main.mean(target(study, access, arm, seeds, K, "shared")).mean() * 100) for K in budgets if K > 1}
+                | {f"mean updates − as trained, K={K0}": cell(summary(study.main, mean - own), True)})
     out |= {"recall": recall, "by_load": by_load, "contrasts": static_contrasts(study), "cues": cues, "content": content, "positions": places,
-            "readout": readouts, "other_rules": crossed, "start": start_rows(study), "motion": motion_rows(study)}
+            "readout": readouts, "other_rules": crossed, "shared_updates": shared, "start": start_rows(study), "motion": motion_rows(study)}
     return out
 
 
@@ -346,7 +351,7 @@ RATES = ("keep", "update", "stale", "joint")
 
 
 def edit_tables(study):
-    t0, out = study.cfg["primary_step"], {k: [] for k in ("rates", "by_step_and_load", "contrasts", "errors", "controls", "forced")}
+    t0, out = study.cfg["primary_step"], {k: [] for k in ("rates", "by_step_and_load", "contrasts", "errors", "controls", "forced", "shared_updates")}
     member = lambda pred: np.stack([study.inside[np.arange(len(pred)), p] for p in pred.T], 1)
     for access, arm in study.cells:
         seeds = study.seeds((access, arm))
@@ -382,6 +387,10 @@ def edit_tables(study):
         if arm in CARRY_ARMS:
             for label, pred in [("as trained", main)] + [(f"forced to {v}", study.predictions(access, arm, seeds, f"alpha{v}")) for v in (0, 1)]:
                 out["forced"].append(name | {"coefficient at the event": label, "seeds": len(seeds)} | {k: mean(v) for k, v in study.rates(pred).items()})
+        if all("shared_event.pred" in study.data[access, arm, s] for s in seeds):
+            for label, pred in (("nowhere, as trained", main), ("at the four steps without an event", study.predictions(access, arm, seeds, "shared_rest")),
+                                ("at the event only", study.predictions(access, arm, seeds, "shared_event"))):
+                out["shared_updates"].append(name | {"mean update used": label, "seeds": len(seeds)} | {k: mean(v) for k, v in study.rates(pred).items()})
     for access in dict.fromkeys(x for x, _ in study.cells):
         for a, b in PAIRS:
             seeds = study.seeds((access, a), (access, b)) if {(access, a), (access, b)} <= set(study.cells) else []
@@ -642,6 +651,8 @@ NOTES = {  # table: (heading, how to read it)
     "positions": ("Place of the asked record", "CSV only."),
     "readout": ("One writer, two readouts, K={K}", "A test-time intervention on the arms trained with full access: the reader keeps its positions and loses everything but the slots."),
     "other_rules": ("Weights of one rule run with another", "The trained weights stay, only the carry changes at test time."),
+    "shared_updates": ("Which updates know about the document?", "A test-time intervention. The update is what a transition adds to the part of the state that its rule carries over. "
+                       "Here it is replaced by its mean over the documents of the batch, which says nothing about a single one. Target question alone in delayed recall."),
     "start": ("The shared start, before any transition is trained", "All arms begin with these weights. The target question alone, mean over the loads {loads}."),
     "motion": ("Movement of the state", "CSV only."),
     "rates": ("Rates after the edit", "Event before slot {step}, K={K}, mean over the loads {loads}. Keep: the untouched fact is right. Update: the edited fact has its new value. "

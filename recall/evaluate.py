@@ -29,7 +29,7 @@ from recall.text import ANSWER_LIMIT, VARIANTS, by_document, exact, f1, text_epi
 
 
 @torch.no_grad()
-def ask(model, tok, method, episodes, cfg, budgets, change=None, alphas=None, trace=None):
+def ask(model, tok, method, episodes, cfg, budgets, change=None, alphas=None, trace=None, shared=()):
     """Most likely token and answer NLL, as (episodes, queries, budgets) arrays.
 
     A batch holds documents of one load and length only. `change(memory)` may replace its memory before any query is read.
@@ -45,7 +45,7 @@ def ask(model, tok, method, episodes, cfg, budgets, change=None, alphas=None, tr
         gold = torch.tensor([q.answer[0] for i in rows for q in episodes[i].queries], device=DEVICE)
         steps = None if trace is None else []
         with autocast(cfg):
-            memories, last = model.write(method, **batch["write"], budgets=tuple(budgets), alphas=alphas, trace=steps), None
+            memories, last = model.write(method, **batch["write"], budgets=tuple(budgets), alphas=alphas, trace=steps, shared=shared), None
             for b, K in enumerate(budgets):
                 if memories[K] is not last:
                     last = memories[K]
@@ -115,6 +115,7 @@ def static_arrays(model, tok, method, cfg, split):
         for other in CARRY_ARMS:
             if other != method.arm:
                 store(f"run_as_{other}", one, budgets, by=replace(method, arm=other))
+        store("shared", one, budgets, shared=range(1, max(budgets)))  # updates that know nothing about the single document
     return out
 
 
@@ -135,6 +136,9 @@ def edit_arrays(model, tok, method, cfg, split):
     if method.arm in CARRY_ARMS:
         for alpha in (0, 1):  # the same state before the event, one other coefficient, and everything after it recomputed
             store(f"alpha{alpha}", target, (), alphas={step: alpha})
+        if method.access == "state":  # updates that know nothing about the single document: at the event only, or everywhere else
+            store("shared_event", target, (), shared=(step,))
+            store("shared_rest", target, (), shared=[t for t in range(1, budget[0]) if t != step])
     return out
 
 

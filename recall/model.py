@@ -16,7 +16,7 @@ import torch.nn.functional as F
 from torch import nn
 from transformers import DynamicCache
 
-from rollout import RULES, State, next_state
+from rollout import RULES, State, next_state, step_alpha
 
 CARRY_ARMS = ("coconut", "residual", "residual_step_decay", "residual_first")
 ACCESS = {  # which arms exist under which access condition
@@ -117,29 +117,37 @@ class RecallModel(nn.Module):
         z, _, _ = self.backbone.run(inputs, None, mask, positions)
         return next_state(rule.carry, s, x, z[:, -1], t, added=self.backbone.added(positions[:, -1]), gamma=rule.gamma), (s, x, z[:, -1])
 
-    def strict_states(self, s, method, events, last, alphas=None, first=1, trace=None):
-        """[s_first, ..., s_last] from the raw state at `first`. Identity passes s_1 on and ignores events."""
+    def strict_states(self, s, method, events, last, alphas=None, first=1, trace=None, shared=()):
+        """[s_first, ..., s_last] from the raw state at `first`. Identity passes s_1 on and ignores events.
+
+        The transitions in `shared` add the mean update of the batch, s_{t+1} - alpha_t s_t, to what each document carries over.
+        """
         states = [s]
         for t in range(first, last):
             if method.arm != "identity":
-                s, step = self.strict_step(s, t, forced(method.rule, t, alphas), events.get(t))
+                rule, before = forced(method.rule, t, alphas), s
+                s, step = self.strict_step(s, t, rule, events.get(t))
+                if t in shared:
+                    carried = step_alpha(rule.carry, t, rule.gamma) * before.float()
+                    s = carried + (s - carried).mean(0, keepdim=True)
                 if trace is not None:
                     trace.append(step)
             states.append(s)
         return states
 
-    def write(self, method, document, document_mask, events=None, budgets=(6,), alphas=None, trace=None):
+    def write(self, method, document, document_mask, events=None, budgets=(6,), alphas=None, trace=None, shared=()):
         """{K: Memory} for every budget, from one write.
 
         events = {t: (ids, mask)} arrive right before slot input t. alphas = {t: 0 or 1} overrides the carry at single transitions.
-        trace, if a list, collects (s_t, x_t, z_t).
+        trace, if a list, collects (s_t, x_t, z_t). shared: see strict_states, for the state condition only.
         """
+        assert not shared or method.access == "state"
         events, rows = events or {}, len(document)
         if method.arm == "question_only":
             return dict.fromkeys(budgets, Memory(pos=torch.zeros(rows, dtype=torch.long, device=document.device)))
         st = self.core.start(document, document_mask)
         if method.access == "state":
-            states = self.strict_states(st.s, method, events, max(budgets), alphas, trace=trace)
+            states = self.strict_states(st.s, method, events, max(budgets), alphas, trace=trace, shared=shared)
             return {K: self.vector_memory(states[K - 1]) for K in budgets}
         if method.arm in ("rmt", "gist") and events:
             raise ValueError(f"{method.arm} writes once and cannot receive an event afterwards")
