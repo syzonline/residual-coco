@@ -33,6 +33,7 @@ A document is written into a memory, optional events update it, and only then th
 | `recall_short_squad`, `recall_short_squad_d2`, `recall_squad_paragraph` | SQuAD questions about one sentence, three sentences or a paragraph |
 | `recall_static_k2`, `recall_static_k6` | `recall_static` trained with two or with six slots only |
 | `recall_static_long` | `recall_static` with nine epochs instead of three |
+| `recall_static_own` | `recall_static`, but C and R each get their own warm-up instead of the shared one |
 | `recall_static_pretrained` | the pilot: `recall_static` without the shared warm-up |
 
 ```bash
@@ -43,11 +44,12 @@ python -m pytest -q tests                                            # CPU only
 GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh start             # the shared warm-up of the synthetic tasks, one run per seed
 GPUS=0 SEEDS="17" bash scripts/run_recall.sh access                  # delayed recall, every arm and access condition
 GPUS=0 SEEDS="17" bash scripts/run_recall.sh fixed                   # C and R on delayed recall: one slot budget in training, or nine epochs
+GPUS=0 SEEDS="17" bash scripts/run_recall.sh own                     # C and R on delayed recall, each with its own warm-up
 GPUS=0 SEEDS="17" bash scripts/run_recall.sh edits                   # timed edits
 bash scripts/run_recall.sh prepare-text                              # downloads SQuAD and the counterfactual pairs
 GPUS=0 SEEDS="17" bash scripts/run_recall.sh text
 GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh confirm           # the core arms at every seed, then the test set
-GPUS=0 SEEDS="17" STUDIES="static_k2 static_k6 static_long" bash scripts/run_recall.sh test   # other finished runs on the test set
+GPUS=0 SEEDS="17" STUDIES="static_k2 static_k6 static_long static_own" bash scripts/run_recall.sh test   # other finished runs on the test set
 SEEDS="17" bash scripts/run_recall.sh costs                          # time and memory of single documents, on an idle GPU
 bash scripts/run_recall.sh report                                    # tables and figures from saved predictions, no GPU
 python scripts/check_recall.py --study static --split test --seed 17 # recompute saved answers with a second implementation

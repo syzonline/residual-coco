@@ -23,7 +23,7 @@ from recall.data import EVENT_STEPS, WORLDS, load_rows
 from recall.model import CARRY_ARMS
 from recall.runs import cells, folder, load, report_dir, start_folder
 
-STUDIES = ("static", "static_k2", "static_k6", "static_long", "static_pretrained", "edits", "short_squad", "short_squad_d2", "squad_paragraph")
+STUDIES = ("static", "static_k2", "static_k6", "static_long", "static_own", "static_pretrained", "edits", "short_squad", "short_squad_d2", "squad_paragraph")
 C, R, DECAY, FIRST = "coconut", "residual", "residual_step_decay", "residual_first"
 SHORT = {C: "C", R: "R", DECAY: "StepDecay", FIRST: "First", "identity": "Identity", "direct": "Direct", "question_only": "Question only",
          "pause": "Pause", "gist": "Gist", "rmt": "RMT"}
@@ -225,18 +225,20 @@ def static_tables(study):
                 f"mean updates, K={K}": float(study.main.mean(target(study, access, arm, seeds, K, "shared")).mean() * 100) for K in budgets if K > 1}
                 | {f"mean updates − as trained, K={K0}": cell(summary(study.main, mean - own), True)})
     out |= {"recall": recall, "by_load": by_load, "contrasts": static_contrasts(study), "cues": cues, "content": content, "positions": places,
-            "readout": readouts, "other_rules": crossed, "shared_updates": shared, "document_part": part_rows(study), "start": start_rows(study), "motion": motion_rows(study)}
+            "readout": readouts, "other_rules": crossed, "shared_updates": shared, "document_part": part_rows(study), **start_rows(study), "motion": motion_rows(study)}
     return out
 
 
 def start_rows(study):
-    """The shared start before any transition is trained, always on validation."""
-    out = []
-    for seed in study.cfg["seeds"] if study.cfg.get("start") and study.split == "val" else ():
-        path = start_folder(seed) / "carry.json"
-        for arm, by_slots in (json.loads(path.read_text()) if path.exists() else {}).items():
-            out.append({"rule": SHORT[arm], "seed": seed} | {f"K={K}": 100 * float(np.mean([r[str(n)] for n in study.cfg["primary_loads"]])) for K, r in by_slots.items()})
-    return out
+    """The weights before the main training, always on validation. A start of one arm is scored with the rule of that arm only."""
+    start, out = study.cfg.get("start") or {}, []
+    for seed in study.cfg["seeds"] if start and study.split == "val" else ():
+        for arm in [a for _, a in study.cells] if start.get("own") else [None]:
+            path = start_folder(seed, arm) / "carry.json"
+            for rule, by_slots in (json.loads(path.read_text()) if path.exists() else {}).items():
+                if arm in (None, rule):
+                    out.append({"rule": SHORT[rule], "seed": seed} | {f"K={K}": 100 * float(np.mean([r[str(n)] for n in study.cfg["primary_loads"]])) for K, r in by_slots.items()})
+    return {"own_start" if start.get("own") else "start": out}
 
 
 def static_contrasts(study):
@@ -714,7 +716,7 @@ def overview_figure(split):
 
 TITLES = {"static": "Delayed key-value recall", "static_k2": "Delayed key-value recall, trained with two slots only",
           "static_k6": "Delayed key-value recall, trained with six slots only", "static_long": "Delayed key-value recall, nine epochs",
-          "static_pretrained": "Delayed key-value recall without the shared start (pilot)", "edits": "One fact edited, another one kept", "short_squad": "Short SQuAD",
+          "static_own": "Delayed key-value recall, every arm with its own warm-up", "static_pretrained": "Delayed key-value recall without the shared start (pilot)", "edits": "One fact edited, another one kept", "short_squad": "Short SQuAD",
           "short_squad_d2": "Short SQuAD with two distractor sentences", "squad_paragraph": "SQuAD paragraphs"}
 NOTES = {  # table: (heading, how to read it)
     "recall": ("Recall by arm", "Percent of questions answered with the right token, no cue. Mean over the loads {loads}, up to four questions per document, every "
@@ -733,6 +735,7 @@ NOTES = {  # table: (heading, how to read it)
                       "The cosine compares it with the one in slot 1. The size of the update is relative to the part that is already in the state: near 0 it leaves the memory alone. "
                       "For C the update is the whole next state. Medians over documents, K={K}."),
     "start": ("The shared start, before any transition is trained", "All arms begin with these weights. The target question alone, mean over the loads {loads}."),
+    "own_start": ("The own start of each arm", "After a warm-up with its own rule and all slot budgets, before the main training. The target question alone, mean over the loads {loads}."),
     "motion": ("Movement of the state", "CSV only."),
     "rates": ("Rates after the edit", "Event before slot {step}, K={K}, mean over the loads {loads}. Keep: the untouched fact is right. Update: the edited fact has its new value. "
               "Stale: it still has the old one. Joint: both facts are right."),

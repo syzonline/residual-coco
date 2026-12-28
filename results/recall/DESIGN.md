@@ -102,6 +102,8 @@ What this changes in the reading: the arms no longer have to discover binding. T
 
 **Frozen for the test set.** Models, scoring code and the choices above are fixed from here on. Test scores are computed by the same queue, but not opened before all validation runs are finished.
 
+**8. C and R with their own warm-up. Added after the freeze, before any test score was opened.** The table below shows that the shared start suits R better than C, and a longer run of C still begins there. `recall_static_own` removes this difference: each of the two goes through the whole warm-up with its own rule, with 1, 2, 4 or 6 slots per batch from the first update, and then through the same main training. The curriculum still advances by the loss, so each one moves at its own pace, with the same number of updates. Seed 17 only. If the gap between C and R closes here, it belongs to the shared start and not to the rule. No other run or score changes.
+
 ### What the start can do before any transition is trained
 
 The start was trained with one slot, where all rules are the same model. These are its scores with more slots, on validation, target question only, mean over N=2, 4, 8, 16, in percent:

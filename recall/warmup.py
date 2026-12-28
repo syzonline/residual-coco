@@ -6,6 +6,9 @@ Trained with one slot and one-vector access, where every carry rule is the same 
 with two records and two possible keys. The key pool doubles up to its full size, and then the next load joins, each time the recent
 loss of every current load is below `next_below`. All arms of the seed continue from the last weights in runs/recall/start/seed<seed>/.
 Documents are fresh draws from the training pools. Afterwards the start is scored with more slots under every rule (carry.json, validation).
+
+With `own: true` in the config, `--arm` trains a separate start for one arm: the same curriculum, but with the rule of that arm and
+all its slot budgets, one drawn for each batch. It goes to runs/recall/start_own/<arm>/seed<seed>/.
 """
 
 import argparse
@@ -20,10 +23,10 @@ from checkpoints import DEVICE, autocast
 from recall.data import Episode, collate, load_pools, load_rows, lookup, static_document, static_episode
 from recall.evaluate import ask
 from recall.model import CARRY_ARMS, Method
-from recall.runs import build, check_start, facts, load, load_start, save, start_folder
+from recall.runs import build, check_start, facts, load, load_start, method_of, save, start_folder
 from train import lr_factor
 
-METHOD = Method("coconut", "state")  # with one slot, any carry rule is this model
+SHARED = Method("coconut", "state")  # with one slot, any carry rule is this model
 RECENT = 10  # batches of one load that its recent loss covers
 
 
@@ -34,7 +37,7 @@ def draw(rng, pools, keys, values, load, queries=8):
     return Episode("", "", "train", "static", static_document(pools, row), asked, meta={"load": load})
 
 
-def recall_by_load(model, tok, cfg, episodes, method=METHOD, budgets=(1,)):
+def recall_by_load(model, tok, cfg, episodes, method, budgets):
     """{load: recall}, or {slots: {load: recall}} for several budgets."""
     pred, _ = ask(model, tok, method, episodes, cfg, list(budgets))
     gold, loads = np.array([e.queries[0].answer[0] for e in episodes]), np.array([e.meta["load"] for e in episodes])
@@ -42,10 +45,10 @@ def recall_by_load(model, tok, cfg, episodes, method=METHOD, budgets=(1,)):
     return found if len(budgets) > 1 else found[budgets[0]]
 
 
-def score_carries(cfg, seed, out):
-    """What each rule does to the state of the start before any transition is trained. Needs no further run, only the saved weights."""
-    model, tok = build(cfg, METHOD, seed)
-    load_start(cfg, model, seed)
+def score_carries(cfg, seed, arm, out):
+    """What each rule does to the state of the start. In the shared one no transition is trained yet. Needs only the saved weights."""
+    model, tok = build(cfg, SHARED, seed)
+    load_start(cfg, model, seed, arm)
     model.eval()
     episodes, pools = load_rows("static", "val"), load_pools()
     episodes = [static_episode(pools, r) for r in episodes]
@@ -54,9 +57,9 @@ def score_carries(cfg, seed, out):
     print(json.dumps(found))
 
 
-def fit(cfg, seed, out):
+def fit(cfg, seed, method, budgets, out):
     start = cfg["start"]
-    model, tok = build(cfg, METHOD, seed)
+    model, tok = build(cfg, method, seed)
     markers, params = model.backbone.marker_ids.tolist(), [p for p in model.parameters() if p.requires_grad]
     optimizer = torch.optim.AdamW(params, lr=start["lr"], weight_decay=cfg["weight_decay"], fused=DEVICE == "cuda")
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda step: lr_factor(step, start["updates"], cfg["warmup_frac"], "none"))
@@ -68,11 +71,12 @@ def fit(cfg, seed, out):
     model.train()
     for update in range(1, start["updates"] + 1):
         n = loads[-1] if rng.random() < 0.5 else int(rng.choice(loads))  # the newest load gets half of the batches or more
+        K = int(rng.choice(budgets)) if len(budgets) > 1 else budgets[0]
         episodes, loss = [draw(rng, pools, keys[:size], values, n) for _ in range(start["batch_size"])], 0.0
         for at in range(0, len(episodes), cfg["micro_batch"]):
             batch = collate(episodes[at : at + cfg["micro_batch"]], markers, tok.pad_token_id, DEVICE)
             with autocast(cfg):
-                part = model(METHOD, batch, 1) / len(episodes)
+                part = model(method, batch, K) / len(episodes)
             part.backward()
             loss += part.item()
         torch.nn.utils.clip_grad_norm_(params, cfg["grad_clip"])
@@ -86,7 +90,7 @@ def fit(cfg, seed, out):
             log.write(json.dumps(entry | {"seconds": round(time.time() - began, 1)}) + "\n")
         if update % start["validate_every"] == 0 or update == start["updates"]:
             model.eval()
-            found = entry | {"recall_by_load": recall_by_load(model, tok, cfg, held_out), "seconds": round(time.time() - began, 1)}
+            found = entry | {"recall_by_load": recall_by_load(model, tok, cfg, held_out, method, budgets), "seconds": round(time.time() - began, 1)}
             model.train()
             log.write(json.dumps(found) + "\n")
             print(json.dumps(found), flush=True)
@@ -97,7 +101,7 @@ def fit(cfg, seed, out):
                 loads.append(waiting.pop(0))
             recent.clear()
 
-    (out / "run.json").write_text(json.dumps(facts(cfg, METHOD, seed, model) | {"final": found}, indent=2))
+    (out / "run.json").write_text(json.dumps(facts(cfg, method, seed, model) | {"final": found}, indent=2))
     save(out / "start.pt", {n: p.detach().cpu() for n, p in model.named_parameters() if p.requires_grad})
 
 
@@ -105,18 +109,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", required=True)
     parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--arm", choices=CARRY_ARMS, help="needed if the config has `own: true`, not allowed otherwise")
     args = parser.parse_args()
-    cfg, seed = load(args.config), args.seed
-    out = start_folder(seed)
+    cfg, seed, arm = load(args.config), args.seed, args.arm
+    if bool(cfg["start"].get("own")) != bool(arm):
+        parser.error("--arm belongs to a config with `own: true` in its start")
+    method, budgets, out = method_of(cfg, "state", arm) if arm else SHARED, cfg["budgets"] if arm else [1], start_folder(seed, arm)
     torch.backends.cuda.matmul.allow_tf32 = True
     if (out / "start.pt").exists():
-        check_start(cfg, seed)
+        check_start(cfg, seed, arm)
         print(f"{out} is trained")
     else:
         out.mkdir(parents=True, exist_ok=True)
-        fit(cfg, seed, out)
+        fit(cfg, seed, method, budgets, out)
     if not (out / "carry.json").exists():
-        score_carries(cfg, seed, out)
+        score_carries(cfg, seed, arm, out)
 
 
 if __name__ == "__main__":

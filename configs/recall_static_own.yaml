@@ -1,0 +1,14 @@
+# Does the shared start favour R? Here C and R each go through the whole warm-up with their own rule and all slot budgets, seed 17.
+inherit: recall_static.yaml
+start:                           # as in recall_static, but a separate run for each arm
+  own: true
+  lr: 3.0e-4
+  batch_size: 256
+  updates: 6000
+  loads: [2, 4, 8, 16]
+  keys: 2
+  next_below: 0.3
+  validate_every: 500
+arms:
+  state: [coconut, residual]
+core: {}

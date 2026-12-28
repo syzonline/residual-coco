@@ -493,7 +493,7 @@ def test_shared_start_grows_and_every_arm_continues_from_it(small, capsys):
     for arm, access in (("residual", "state"), ("rmt", "vectors")):
         model, _ = runs.build(cfg, runs.method_of(cfg, access, arm), 17)
         assert not all(torch.equal(p, started[n]) for n, p in model.named_parameters() if n in started)
-        seen[arm] = runs.load_start(cfg, model, 17)
+        seen[arm] = runs.load_start(cfg, model, 17, arm)
         assert all(torch.equal(p, started[n]) for n, p in model.named_parameters() if n in started)
     assert len(set(seen.values())) == 1
     run(train, path, "state", "residual")
@@ -507,6 +507,40 @@ def test_shared_start_grows_and_every_arm_continues_from_it(small, capsys):
     path.write_text(text)
     with pytest.raises(SystemExit, match="start"):
         run(train, path, "state", "residual")
+
+
+def test_own_start_follows_the_rule_and_the_budgets_of_its_arm(small, monkeypatch):
+    run, config = small
+    path = config("own", "static")
+    text = path.read_text() + START.format(updates=80, below=1000)
+    path.write_text(text)
+    with pytest.raises(SystemExit):  # the shared start belongs to no arm
+        run(warmup, path, None, None, "--arm", "residual")
+    path.write_text(text.replace("start: {", "start: {own: true, "))
+    with pytest.raises(SystemExit):  # an own one needs its arm
+        run(warmup, path)
+    with pytest.raises(SystemExit, match="--arm residual"):
+        run(train, path, "state", "residual")
+
+    used, forward = set(), RecallModel.forward
+    monkeypatch.setattr(RecallModel, "forward", lambda self, method, batch, K: used.add((method, K)) or forward(self, method, batch, K))
+    cfg, weights = runs.load(path), {}
+    for arm in ("coconut", "residual"):
+        used.clear()
+        run(warmup, path, None, None, "--arm", arm)
+        assert used == {(Method(arm, "state"), K) for K in (1, 2, 4, 6)}
+        folder = runs.start_folder(17, arm)
+        last = json.loads((folder / "log.jsonl").read_text().splitlines()[-1])["recall_by_load"]
+        assert last == json.loads((folder / "carry.json").read_text())[arm] and set(last) == {"1", "2", "4", "6"}
+        weights[arm] = torch.load(folder / "start.pt", weights_only=True)
+        model, _ = runs.build(cfg, runs.method_of(cfg, "state", arm), 17)
+        runs.load_start(cfg, model, 17, arm)
+        assert all(torch.equal(p, weights[arm][n]) for n, p in model.named_parameters() if n in weights[arm])
+    assert any(not torch.equal(weights["coconut"][n], p) for n, p in weights["residual"].items()) and not runs.start_folder(17).exists()
+    run(train, path, "state", "residual")
+    path.write_text(path.read_text().replace("budgets: [1, 2, 4, 6]", "budgets: [1, 6]"))
+    with pytest.raises(SystemExit, match="budgets"):
+        run(warmup, path, None, None, "--arm", "coconut")
 
 
 def test_warm_up_documents_by_hand():

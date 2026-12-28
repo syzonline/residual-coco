@@ -65,7 +65,7 @@ def main():
     torch.backends.cuda.matmul.allow_tf32 = True
 
     model, tok = build(cfg, method, seed)
-    start = load_start(cfg, model, seed)
+    start = load_start(cfg, model, seed, args.arm)
     markers, params = model.backbone.marker_ids.tolist(), [p for p in model.parameters() if p.requires_grad]
     episodes = training_episodes(cfg, tok)
     n_batches = math.ceil(len(episodes) / cfg["batch_size"])

@@ -33,9 +33,9 @@ def folder(cfg, access, arm, seed):
     return RUNS / "recall" / study(cfg) / access / arm / f"seed{seed}"
 
 
-def start_folder(seed):
-    """The warm-up that all arms of a seed share, see recall/warmup.py."""
-    return RUNS / "recall" / "start" / f"seed{seed}"
+def start_folder(seed, arm=None):
+    """The warm-up that all arms of a seed share, see recall/warmup.py. With `arm`, the one that only this arm continues from."""
+    return RUNS / "recall" / (f"start_own/{arm}" if arm else "start") / f"seed{seed}"
 
 
 def report_dir(cfg, split):
@@ -79,23 +79,26 @@ def check_same(cfg, method, path):
             raise SystemExit(f"{path} was trained with other settings: {changed}. Use a new config name.")
 
 
-def check_start(cfg, seed):
-    """Stop if the shared start of this seed is missing or was trained with other settings."""
-    path = start_folder(seed)
+def check_start(cfg, seed, arm):
+    """The folder of the warm-up that this arm continues from. Stops if it is missing or was trained with other settings."""
+    own = cfg["start"].get("own")
+    path = start_folder(seed, arm if own else None)
     if not (path / "start.pt").exists():
-        raise SystemExit(f"{path}/start.pt does not exist. Run: python -m recall.warmup --config configs/recall_{study(cfg)}.yaml --seed {seed}")
+        command = f"python -m recall.warmup --config configs/recall_{study(cfg)}.yaml --seed {seed}" + (f" --arm {arm}" if own else "")
+        raise SystemExit(f"{path}/start.pt does not exist. Run: {command}")
     saved = json.loads((path / "run.json").read_text())["settings"]
-    changed = {k: {"saved": saved[k], "config": cfg[k]} for k in ("model", "tuning", "weight_decay", "warmup_frac", "grad_clip", "start") if saved[k] != cfg[k]}
+    names = ("model", "tuning", "weight_decay", "warmup_frac", "grad_clip", "start") + (("budgets", "step_decay_gamma") if own else ())
+    changed = {k: {"saved": saved[k], "config": cfg[k]} for k in names if saved[k] != cfg[k]}
     if changed:
         raise SystemExit(f"{path} was trained with other settings: {changed}")
+    return path
 
 
-def load_start(cfg, model, seed):
-    """Continue from the shared warm-up if the config has one. Returns the SHA-256 of its file. Learned write positions stay as they are."""
+def load_start(cfg, model, seed, arm):
+    """Continue from a warm-up if the config has one. Returns the SHA-256 of its file. Learned write positions stay as they are."""
     if not cfg.get("start"):
         return None
-    check_start(cfg, seed)
-    path = start_folder(seed) / "start.pt"
+    path = check_start(cfg, seed, arm) / "start.pt"
     load_weights(model, path)
     with open(path, "rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()

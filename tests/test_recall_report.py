@@ -1,8 +1,10 @@
 """Reports of the restricted-recall study: hand-scored cases, and one full cycle from training to report.md on tiny data."""
 
 import csv
+import json
 import shutil
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -48,6 +50,22 @@ def only(rows, **wanted):
     found = [r for r in rows if all(r[k] == v for k, v in wanted.items())]
     assert len(found) == 1, (wanted, len(found))
     return found[0]
+
+
+def test_start_table_tells_shared_and_own_warm_ups_apart(monkeypatch, tmp_path):
+    monkeypatch.setattr(runs, "RUNS", tmp_path)
+    scores = {rule: {"1": {"1": 1.0, "2": 0.5, "4": 0.25 * i}} for i, rule in enumerate(("coconut", "residual"))}
+    for arm in (None, "coconut", "residual"):
+        folder = runs.start_folder(17, arm)
+        folder.mkdir(parents=True)
+        (folder / "carry.json").write_text(json.dumps(scores))
+    study = SimpleNamespace(cfg={"seeds": [17, 29], "primary_loads": [2, 4], "start": {"keys": 2}}, split="val", cells=[("state", "residual")])
+    row = lambda rule, value: {"rule": rule, "seed": 17, "K=1": value}
+    assert analyze.start_rows(study) == {"start": [row("C", 25.0), row("R", 37.5)]}
+    study.cfg["start"]["own"] = True
+    assert analyze.start_rows(study) == {"own_start": [row("R", 37.5)]}
+    study.split = "test"
+    assert analyze.start_rows(study) == {"own_start": []}
 
 
 def test_means_weigh_loads_equally_and_pairs_stay_together():
