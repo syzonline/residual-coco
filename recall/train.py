@@ -1,0 +1,123 @@
+"""Train one arm under one access condition for one seed, from the pretrained GPT-2.
+
+    python -m recall.train --config configs/recall_static.yaml --access state --arm residual --seed 17
+
+Every arm sees the same episodes in the same order, with the same slot budget in every batch. Outputs go to
+runs/recall/<study>/<access>/<arm>/seed<seed>/. Running the same command again resumes after the last finished epoch.
+"""
+
+import argparse
+import json
+import math
+import time
+
+import numpy as np
+import torch
+
+from checkpoints import DEVICE, autocast, load_weights
+from data import epoch_order
+from recall.data import collate
+from recall.evaluate import training_episodes, validate
+from recall.model import ACCESS
+from recall.runs import build, check_same, facts, folder, load, method_of, save
+from train import lr_factor
+
+
+def budget_draws(n_batches, budgets, seed, epoch):
+    """One slot budget per batch, a balanced shuffle that depends on seed and epoch only."""
+    return np.random.default_rng([seed, epoch, 1]).permutation(np.resize(budgets, n_batches)).tolist()
+
+
+def answer_weight(episodes):
+    """What the summed loss of these episodes is divided by: their number for one-token answers, their answer tokens for text."""
+    return sum(len(q.answer) / len(e.queries) for e in episodes for q in e.queries)
+
+
+def better(new, old):
+    """Validation score, then lower answer NLL, then the earlier epoch."""
+    return old is None or (new["score"], -new["nll"]) > (old["score"], -old["nll"])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--config", required=True)
+    parser.add_argument("--access", required=True, choices=list(ACCESS))
+    parser.add_argument("--arm", required=True, choices=sorted({arm for arms in ACCESS.values() for arm in arms}))
+    parser.add_argument("--seed", type=int, required=True)
+    args = parser.parse_args()
+    cfg = load(args.config)
+    method, seed, out = method_of(cfg, args.access, args.arm), args.seed, folder(cfg, args.access, args.arm, args.seed)
+    check_same(cfg, method, out)
+    if (out / "selection.json").exists():
+        print(f"{out} is complete")
+        return
+    out.mkdir(parents=True, exist_ok=True)
+    torch.backends.cuda.matmul.allow_tf32 = True
+
+    model, tok = build(cfg, method, seed)
+    markers, params = model.backbone.marker_ids.tolist(), [p for p in model.parameters() if p.requires_grad]
+    episodes = training_episodes(cfg, tok)
+    n_batches = math.ceil(len(episodes) / cfg["batch_size"])
+    total = n_batches * cfg["epochs"]
+    optimizer = torch.optim.AdamW(params, lr=cfg["lr"], weight_decay=cfg["weight_decay"], fused=DEVICE == "cuda")
+    scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda step: lr_factor(step, total, cfg["warmup_frac"], "none"))
+    progress = {"epochs": [], "train_seconds": 0.0}
+    if (out / "resume.pt").exists():
+        saved = torch.load(out / "resume.pt", map_location=DEVICE, weights_only=True)
+        model.load_state_dict(saved["model"], strict=False)
+        optimizer.load_state_dict(saved["optimizer"])
+        scheduler.load_state_dict(saved["scheduler"])
+        progress = saved["progress"]
+        print(f"resuming after epoch {len(progress['epochs'])}")
+    (out / "run.json").write_text(json.dumps(facts(cfg, method, seed, model), indent=2))
+    if DEVICE == "cuda":
+        torch.cuda.reset_peak_memory_stats()
+
+    log = open(out / "log.jsonl", "a", buffering=1)
+    for epoch in range(len(progress["epochs"]), cfg["epochs"]):
+        model.train()
+        order, draws, began = epoch_order(len(episodes), seed, 0, epoch), budget_draws(n_batches, cfg["budgets"], seed, epoch), time.time()
+        for b, K in enumerate(draws):
+            chunk = [episodes[i] for i in order[b * cfg["batch_size"] : (b + 1) * cfg["batch_size"]]]
+            weight, batch_loss = answer_weight(chunk), 0.0
+            for m in range(0, len(chunk), cfg["micro_batch"]):
+                batch = collate(chunk[m : m + cfg["micro_batch"]], markers, tok.pad_token_id, DEVICE)
+                with autocast(cfg):
+                    loss = model(method, batch, K) / weight
+                loss.backward()
+                batch_loss += loss.detach()
+            grad_norm = torch.nn.utils.clip_grad_norm_(params, cfg["grad_clip"])
+            optimizer.step()
+            scheduler.step()
+            optimizer.zero_grad(set_to_none=True)
+            if (b + 1) % 20 == 0 or b + 1 == n_batches:
+                entry = {"epoch": epoch + 1, "update": epoch * n_batches + b + 1, "of": total, "K": K, "loss": float(batch_loss), "grad_norm": float(grad_norm)}
+                log.write(json.dumps(entry | {"seconds": round(progress["train_seconds"] + time.time() - began, 1)}) + "\n")
+        progress["train_seconds"] += time.time() - began
+
+        model.eval()
+        result = {"epoch": epoch + 1, **validate(model, tok, method, cfg)}
+        log.write(json.dumps(result) + "\n")
+        print(json.dumps(result), flush=True)
+        best = None
+        for earlier in progress["epochs"]:
+            best = earlier if better(earlier, best) else best
+        weights = {n: p.detach() for n, p in model.named_parameters() if p.requires_grad}
+        if better(result, best):
+            save(out / "best.pt", {n: p.cpu() for n, p in weights.items()})
+        progress["epochs"].append(result)
+        if epoch + 1 < cfg["epochs"]:
+            save(out / "resume.pt", {"model": weights, "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(), "progress": progress})
+
+    best = None
+    for result in progress["epochs"]:
+        best = result if better(result, best) else best
+    peak = torch.cuda.max_memory_allocated() / 1e9 if DEVICE == "cuda" else None
+    done = {"selected": best, "updates": total, "episodes": len(episodes), "peak_memory_gb": peak, **progress}
+    load_weights(model, out / "best.pt")  # the file must be readable before the run counts as finished
+    (out / "selection.json").write_text(json.dumps(done, indent=2))
+    (out / "resume.pt").unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    main()

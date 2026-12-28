@@ -1,0 +1,279 @@
+"""Episodes of the restricted-recall study: token pools, the two synthetic tasks, serialization and batching.
+
+    python -m recall.data        # writes records/recall/pools.json and {static,edits}/{train,val,test}.jsonl with summary.json
+
+An episode holds what the model receives, in this order: a document, events that arrive at one transition, and queries that arrive
+after the write. Each query is read on its own. Roles, old values and twins are evaluation metadata and never reach the model.
+"""
+
+import json
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+
+import numpy as np
+import torch
+
+from backbone import load_tokenizer
+from config import RECORDS, find_model, read_rows, write_rows
+
+FOLDER = RECORDS / "recall"
+DATA_SEED = 20261227
+TASKS, SPLITS = ("static", "edits"), ("train", "val", "test")  # one random stream for each combination
+LOADS, EDIT_LOADS, EVENT_STEPS = (1, 2, 4, 8, 16, 32), (4, 8, 16), (1, 3, 5)
+HELD_OUT = {"val": 500, "test": 2000}  # source documents per load
+QUERIES = 4  # independent queries per uncued document, fewer if it has fewer records
+WORLDS = ("target", "other", "reaffirm", "twin")
+FIXED = {"map": ":", "end": "\n", "head": " Remember", "neutral": " everything", "update": " Update"}  # one GPT-2 token each
+
+
+@dataclass
+class Query:
+    role: str
+    tokens: list  # ends with the delimiter, so the next token is the first answer token
+    answer: list
+    meta: dict = field(default_factory=dict)
+
+
+@dataclass
+class Episode:
+    episode_id: str
+    group_id: str
+    split: str
+    task: str
+    document: list  # without <bot>
+    queries: list
+    events: dict = field(default_factory=dict)  # transition t -> tokens that arrive right before slot input t
+    cue: int = None  # the cued key, already part of the document's first line
+    meta: dict = field(default_factory=dict)
+
+
+# ------------------------------------------------------------------------------------------------ token pools
+
+
+def make_pools(tok):
+    """Disjoint pools of single tokens that decode to a space and at least three ASCII letters. The id limit skips rare fragments."""
+    fixed = {name: tok(text)["input_ids"] for name, text in FIXED.items()}
+    assert all(len(ids) == 1 for ids in fixed.values()), fixed
+    fixed = {name: ids[0] for name, ids in fixed.items()}
+    words = [i for i in range(25000) if re.fullmatch(r" [A-Za-z]{3,}", tok.decode([i])) and i not in fixed.values()]
+    order = np.random.default_rng([DATA_SEED, 99]).permutation(words).tolist()
+    return {"keys": order[:4096], "values": order[4096:4352], "fillers": order[4352:5376], "fixed": fixed}
+
+
+def load_pools():
+    return json.loads((FOLDER / "pools.json").read_text())
+
+
+def record(pools, key, value):
+    f = pools["fixed"]
+    return [key, f["map"], value, f["end"]]
+
+
+def lookup(pools, key, value, role, **meta):
+    """The question for one key. Its wording is the same whatever happened to that key."""
+    return Query(role, [key, pools["fixed"]["map"]], [value], {"key": key, **meta})
+
+
+# --------------------------------------------------------------------------------- task 1: delayed key-value recall
+
+
+def bindings(rng, pools, load):
+    """Unique keys and distinct values, drawn from scratch for every document."""
+    return rng.choice(pools["keys"], load, replace=False).tolist(), rng.choice(pools["values"], load, replace=False).tolist()
+
+
+def unused_values(rng, pools, values, n):
+    return rng.choice(np.setdiff1d(pools["values"], values), n, replace=False).tolist()
+
+
+def static_row(rng, pools, load, target):
+    """One source document. `queries` lists record indices, the target first. `blocks` and `fill` build its fixed-length variant."""
+    keys, values = bindings(rng, pools, load)
+    others = [int(i) for i in rng.permutation(load) if i != target]
+    return {
+        "load": load, "keys": keys, "values": values, "queries": [target] + others[: QUERIES - 1],
+        "new_value": unused_values(rng, pools, values, 1)[0],
+        "blocks": np.sort(rng.choice(max(LOADS), load, replace=False)).tolist(),
+        "fill": rng.choice(pools["fillers"], 3 * (max(LOADS) - load)).tolist(),
+    }
+
+
+def static_document(pools, row, cue=None, filler=False, values=None):
+    """First line, then the records. A cue names a key and never its value. With `filler`, unrelated words fill the space of 32 records."""
+    f = pools["fixed"]
+    records = [record(pools, k, v) for k, v in zip(row["keys"], values or row["values"])]
+    if filler:
+        fill = iter(row["fill"])
+        spare = {b: [next(fill), next(fill), next(fill), f["end"]] for b in range(max(LOADS)) if b not in set(row["blocks"])}
+        records = [spare.get(b) or records[row["blocks"].index(b)] for b in range(max(LOADS))]
+    return [f["head"], f["neutral"] if cue is None else row["keys"][cue], f["end"]] + [t for r in records for t in r]
+
+
+def static_episode(pools, row, condition="uncued", queries=1):
+    """Conditions: uncued, cued, wrong_cue (names another key), uncued_filler, cued_filler, twin (the target has another value)."""
+    target, values = row["queries"][0], list(row["values"])
+    cue = {"cued": target, "cued_filler": target, "wrong_cue": row["queries"][-1]}.get(condition)
+    if condition == "twin":
+        values[target] = row["new_value"]
+    asked = [lookup(pools, row["keys"][i], values[i], "target" if i == target else "other", position=i) for i in row["queries"][:queries]]
+    document = static_document(pools, row, cue, condition.endswith("filler"), values)
+    return Episode(f"{row['id']}-{condition}", row["id"], row["split"], "static", document, asked, cue=None if cue is None else row["keys"][cue],
+                   meta={"load": row["load"], "condition": condition})
+
+
+def static_train_episode(pools, row):
+    """Cued episodes ask for the cued key. Uncued ones ask up to four independent questions about the same write."""
+    condition = ("cued" if row["cued"] else "uncued") + ("_filler" if row["filler"] else "")
+    return static_episode(pools, row, condition, 1 if row["cued"] else QUERIES)
+
+
+# -------------------------------------------------------------------------------- task 2: overwrite one binding, keep another
+
+
+def edit_row(rng, pools, load):
+    """One group: A stays, B is edited, C is edited instead in the control world. `twin` is A's value in the twin documents."""
+    keys, values = bindings(rng, pools, load)
+    a, b, c = rng.permutation(load)[:3].tolist()
+    new, twin = unused_values(rng, pools, values, 2)
+    return {"load": load, "keys": keys, "values": values, "a": a, "b": b, "c": c, "new": new, "twin": twin}
+
+
+def edit_episode(pools, row, world, t):
+    """Worlds of equal length and syntax. In each one the same two questions are read from one write."""
+    values, (a, b, c), f = list(row["values"]), (row["a"], row["b"], row["c"]), pools["fixed"]
+    if world == "twin":
+        values[a] = row["twin"]
+    key, value = {"other": (c, row["new"]), "reaffirm": (b, values[b])}.get(world, (b, row["new"]))
+    event = {t: [f["update"]] + record(pools, row["keys"][key], value)}
+    final = list(values)
+    final[key] = value
+    queries = [lookup(pools, row["keys"][i], final[i], role, old=values[i]) for i, role in ((a, "A"), (b, "B"))]
+    document = [f["head"], f["neutral"], f["end"]] + [x for k, v in zip(row["keys"], values) for x in record(pools, k, v)]
+    return Episode(f"{row['id']}-{world}-t{t}", row["id"], row["split"], "edits", document, queries, event,
+                   meta={"load": row["load"], "world": world, "t": t})
+
+
+def edit_train_episode(pools, row):
+    """Asks for the key of the event and for another key, so updated and kept facts are supervised side by side."""
+    return edit_episode(pools, row, row["world"], row["t"])
+
+
+# ------------------------------------------------------------------------------------------------- preparation
+
+
+def stream(task, split):
+    return np.random.default_rng([DATA_SEED, TASKS.index(task), SPLITS.index(split)])
+
+
+def signature(row):
+    return frozenset(zip(row["keys"], row["values"]))
+
+
+def held_out_rows(task, pools, split, seen):
+    """Fixed evaluation groups, with the target position balanced in the static task. Documents never repeat."""
+    rng, rows = stream(task, split), []
+    for load in LOADS if task == "static" else EDIT_LOADS:
+        for i in range(HELD_OUT[split]):
+            while True:
+                row = static_row(rng, pools, load, i % load) if task == "static" else edit_row(rng, pools, load)
+                if signature(row) not in seen:
+                    break
+            seen.add(signature(row))
+            rows.append({"id": f"{task}-{split}-N{load}-{i:04d}", "split": split, **row})
+    return rows
+
+
+def train_rows(task, pools, n, seen):
+    """Loads, cues, lengths, event types and transitions are balanced over the n episodes, which are then shuffled."""
+    rng, rows, redrawn, loads = stream(task, "train"), [], 0, LOADS if task == "static" else EDIT_LOADS
+    for i in range(n):
+        load, turn = loads[i % len(loads)], i // len(loads)
+        while True:
+            if task == "static":
+                row = static_row(rng, pools, load, int(rng.integers(load))) | {"cued": turn % 2 == 1, "filler": turn // 2 % 2 == 1}
+            else:  # 4 of 5 events change a value. The fifth repeats it, as in the reaffirmation world
+                row = edit_row(rng, pools, load) | {"t": EVENT_STEPS[turn % 3], "world": "reaffirm" if turn // 3 % 5 == 4 else "target"}
+            if signature(row) not in seen:
+                break
+            redrawn += 1
+        rows.append({"id": f"{task}-train-{i:06d}", "split": "train", **row})
+    return [rows[i] for i in rng.permutation(n)], redrawn
+
+
+def prepare(task, pools, tok, n_train=100000):
+    seen, held_out = set(), {}
+    for split in ("val", "test"):
+        held_out[split] = held_out_rows(task, pools, split, seen)
+        write_rows(FOLDER / task / f"{split}.jsonl", held_out[split])
+    rows, redrawn = train_rows(task, pools, n_train, seen)
+    write_rows(FOLDER / task / "train.jsonl", rows)
+    build = static_train_episode if task == "static" else edit_train_episode
+    episodes = [build(pools, r) for r in rows]
+    cells = Counter((r["load"], r["cued"], r["filler"]) if task == "static" else (r["load"], r["world"], r["t"]) for r in rows)
+    summary = {
+        "task": task, "data_seed": DATA_SEED, "train_episodes": n_train, "held_out_groups": {s: len(r) for s, r in held_out.items()},
+        "train_rows_redrawn_because_held_out": redrawn, "train_cells_smallest_largest": [min(cells.values()), max(cells.values())],
+        "train_queries": sum(len(e.queries) for e in episodes), "longest_document": max(len(e.document) for e in episodes),
+        "pools": {k: len(v) for k, v in pools.items() if k != "fixed"},
+        "examples": [show(e, tok) for e in episodes[:3]],
+    }
+    (FOLDER / task / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    print(json.dumps(summary, indent=2))
+
+
+def show(episode, tok):
+    return {"document": tok.decode(episode.document), "events": {t: tok.decode(e) for t, e in episode.events.items()},
+            "queries": [{"asked": tok.decode(q.tokens), "answer": tok.decode(q.answer), "role": q.role} for q in episode.queries]}
+
+
+def load_rows(task, split, subset=None):
+    return read_rows(FOLDER / task / f"{split}.jsonl")[:subset]
+
+
+# --------------------------------------------------------------------------------------------------- batching
+
+
+def pad_rows(rows, side, fill, device):
+    """Token rows as one tensor and its mask. An empty row is all padding."""
+    width = max(map(len, rows))
+    gap = [[fill] * (width - len(r)) for r in rows]
+    ids = [g + list(r) if side == "left" else list(r) + g for r, g in zip(rows, gap)]
+    real = [[0] * len(g) + [1] * len(r) if side == "left" else [1] * len(r) + [0] * len(g) for r, g in zip(rows, gap)]
+    return torch.tensor(ids, device=device), torch.tensor(real, device=device)
+
+
+def collate(episodes, marker_ids, pad, device="cpu", answers=True):
+    """Everything the writer receives is under "write": the document through <bot> and the events. Queries are separate rows.
+
+    A suffix is <eot>, query, delimiter and, with `answers`, the answer. `answer_mask` marks the answer tokens, which are the only
+    supervised ones. Without answers the suffixes are padded on the left, so that decoding starts in the last column of every row.
+    `owner` gives the episode of each suffix and `weight` makes every episode count once.
+    """
+    bot, eot, _ = marker_ids
+    document = pad_rows([e.document + [bot] for e in episodes], "left", pad, device)
+    steps = sorted({t for e in episodes for t in e.events})
+    events = {t: pad_rows([e.events.get(t, []) for e in episodes], "left", pad, device) for t in steps}
+    asked = [(i, q) for i, e in enumerate(episodes) for q in e.queries]
+    suffix, suffix_mask = pad_rows([[eot] + q.tokens + (q.answer if answers else []) for _, q in asked], "right" if answers else "left", pad, device)
+    marked = [[0] * (1 + len(q.tokens)) + [1] * len(q.answer) for _, q in asked]
+    return {
+        "write": {"document": document[0], "document_mask": document[1], "events": events},
+        "suffix": suffix, "suffix_mask": suffix_mask,
+        "answer_mask": pad_rows(marked, "right", 0, device)[0] if answers else None,
+        "owner": torch.tensor([i for i, _ in asked], device=device),
+        "weight": torch.tensor([1 / len(episodes[i].queries) for i, _ in asked], device=device),
+    }
+
+
+def main():
+    tok = load_tokenizer(find_model("gpt2"))
+    pools = make_pools(tok)
+    FOLDER.mkdir(parents=True, exist_ok=True)
+    (FOLDER / "pools.json").write_text(json.dumps(pools) + "\n")
+    for task in TASKS:
+        prepare(task, pools, tok)
+
+
+if __name__ == "__main__":
+    main()

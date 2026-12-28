@@ -1,0 +1,457 @@
+"""Information flow of the restricted-recall study on a tiny GPT-2: what each reader can see, positions, padding, edits, scoring."""
+
+import inspect
+import json
+import sys
+from collections import Counter
+from dataclasses import replace
+
+import numpy as np
+import pytest
+import torch
+from torch.testing import assert_close
+from transformers import GPT2Config, GPT2LMHeadModel
+
+from backbone import GPT2Backbone
+from recall import data, evaluate, runs, train
+from recall.data import Episode, Query, collate, edit_episode, static_episode
+from recall.model import ACCESS, CARRY_ARMS, Method, RecallModel, map_cache
+from rollout import LatentReasoner
+from test_checks import BOT, EOT, LATENT, PAD, gpt2  # noqa: F401, a fixture
+
+MARKERS = (BOT, EOT, LATENT)
+POOLS = {"keys": list(range(10, 26)), "values": list(range(26, 38)), "fillers": list(range(38, 56)),
+         "fixed": {"map": 2, "end": 3, "head": 4, "neutral": 5, "update": 6}}
+METHODS = [Method(arm, access) for access, arms in ACCESS.items() for arm in arms]
+RECURRENT = [m for m in METHODS if m.arm in CARRY_ARMS]
+name = lambda m: f"{m.access}-{m.arm}"
+
+
+@pytest.fixture
+def recall(gpt2):  # noqa: F811
+    return RecallModel(gpt2, extra=6).eval()
+
+
+def episodes():
+    """Two documents of different length. Only the second one gets an event, at transition 3."""
+    first = Episode("a", "a", "val", "static", [7, 8, 9], [Query("q", [20, 2], [30])])
+    second = Episode("b", "b", "val", "static", [10, 2, 26, 3, 11, 2, 27, 3], [Query("q", [10, 2], [26]), Query("r", [11, 12, 2], [27, 28])], {3: [6, 10, 2, 29, 3]})
+    return [first, second]
+
+
+def logits(model, method, batch, K, **options):
+    memory = model.write(method, **batch["write"], budgets=(K,), **options)[K]
+    h, _ = model.read(memory.take(batch["owner"]), batch["suffix"], batch["suffix_mask"])
+    return model.backbone.lm_head(h)
+
+
+def runs_of(model, monkeypatch):
+    """Record (inputs, columns of the incoming cache, positions) of every forward pass."""
+    calls, run = [], model.backbone.run
+
+    def spy(inputs, cache, mask, positions):
+        calls.append((inputs.detach(), 0 if cache is None else cache[0][0].shape[2], positions, mask))
+        return run(inputs, cache, mask, positions)
+
+    monkeypatch.setattr(model.backbone, "run", spy)
+    return calls
+
+
+# ------------------------------------------------------------------------------------------------- causality
+
+
+def test_the_write_cannot_depend_on_a_query():
+    assert not {"query", "queries", "suffix", "answer", "batch"} & set(inspect.signature(RecallModel.write).parameters)
+    batch = collate(episodes(), MARKERS, PAD)
+    assert set(batch["write"]) == {"document", "document_mask", "events"}
+    changed = episodes()
+    changed[1].queries = [Query("q", [15, 2], [33])]
+    other = collate(changed, MARKERS, PAD)
+    assert torch.equal(batch["write"]["document"], other["write"]["document"])
+    assert torch.equal(batch["write"]["events"][3][0], other["write"]["events"][3][0])
+
+
+def test_answer_mask_by_hand():
+    batch = collate(episodes(), MARKERS, PAD)
+    assert batch["suffix"].tolist() == [[EOT, 20, 2, 30, PAD, PAD], [EOT, 10, 2, 26, PAD, PAD], [EOT, 11, 12, 2, 27, 28]]
+    assert batch["answer_mask"].tolist() == [[0, 0, 0, 1, 0, 0], [0, 0, 0, 1, 0, 0], [0, 0, 0, 0, 1, 1]]
+    assert batch["owner"].tolist() == [0, 1, 1] and batch["weight"].tolist() == [1, 0.5, 0.5]
+    asked = collate(episodes(), MARKERS, PAD, answers=False)
+    assert asked["suffix"].tolist() == [[PAD, EOT, 20, 2], [PAD, EOT, 10, 2], [EOT, 11, 12, 2]] and asked["answer_mask"] is None
+
+
+@pytest.mark.parametrize("method", METHODS, ids=name)
+def test_first_answer_logit_comes_before_the_answer(recall, method):
+    todo = episodes()
+    if method.arm in ("gist", "rmt"):
+        todo[1].events = {}
+    batch = collate(todo, MARKERS, PAD)
+    got = logits(recall, method, batch, 4)
+    asked = collate(todo, MARKERS, PAD, answers=False)
+    memory = recall.write(method, **asked["write"], budgets=(4,))[4].take(asked["owner"])
+    first = recall.next_logits(memory, asked["suffix"], asked["suffix_mask"])
+    assert_close(first, torch.stack([got[0, 2], got[1, 2], got[2, 3]]), atol=1e-4, rtol=1e-4)
+    out = recall.generate(memory, asked["suffix"], asked["suffix_mask"], 3, eos=1, pad=PAD)
+    assert torch.equal(out[:, 0], first.argmax(-1))
+
+
+# ---------------------------------------------------------------------------------------------- forbidden paths
+
+
+@pytest.mark.parametrize("arm", ACCESS["state"])
+def test_state_access_hands_over_one_vector_and_no_cache(recall, arm, monkeypatch):
+    method, batch = Method(arm, "state"), collate(episodes(), MARKERS, PAD)
+    reference = logits(recall, method, batch, 5)
+    calls = runs_of(recall, monkeypatch)
+    memory = recall.write(method, **batch["write"], budgets=(5,))[5]
+    steps = calls[1:]  # after the document
+    assert len(steps) == (0 if arm == "identity" else 4) and all(columns == 0 for _, columns, _, _ in steps)
+    if steps:
+        assert [inputs.shape[1] for inputs, *_ in steps] == [1, 1, 6, 1]  # the event is seen once, at transition 3
+        assert steps[2][2].tolist() == [[0, 0, 0, 0, 0, 0], [0, 1, 2, 3, 4, 5]]  # local positions, x_t after its event
+    assert memory.cache is None and memory.vectors.shape == (2, 1, 32) and memory.size()["memory_elements"] == 32
+    calls.clear()
+    recall.read(memory, batch["suffix"][:2], batch["suffix_mask"][:2])
+    inputs, columns, positions, _ = calls[0]
+    assert columns == 0 and torch.equal(inputs[:, 0], memory.vectors[:, 0]) and positions[0, :4].tolist() == [0, 1, 2, 3]
+
+    start = recall.core.start  # noise in the source cache must not reach any output
+
+    def noisy(*args):
+        st = start(*args)
+        st.cache = map_cache(st.cache, lambda x: x + torch.randn_like(x))
+        return st
+
+    monkeypatch.setattr(recall.core, "start", noisy)
+    assert torch.equal(logits(recall, method, batch, 5), reference)
+
+
+@pytest.mark.parametrize("arm", ACCESS["slot_kv"])
+def test_slot_kv_holds_exactly_the_slot_columns(recall, arm):
+    todo = episodes()
+    if arm == "gist":
+        todo[1].events = {}
+    batch = collate(todo, MARKERS, PAD)
+    if arm == "gist":  # full access is not an arm of Gist, but its writer is the same up to the last line
+        memory = recall.write(Method(arm, "slot_kv"), **batch["write"], budgets=(4,))[4]
+        assert all(k.shape[2] == v.shape[2] == 4 for k, v in memory.cache)
+        return
+    full = recall.write(Method(arm, "full"), **batch["write"], budgets=(2, 4))[4]
+    memory = recall.write(Method(arm, "slot_kv"), **batch["write"], budgets=(2, 4))[4]
+    assert full.slots == (9, 10, 16, 17) and torch.equal(full.pos, memory.pos)  # nine document columns, five event columns
+    assert memory.pos.tolist() == [4 + 4, 9 + 5 + 4]
+    for (k, v), (fk, fv) in zip(memory.cache, full.cache):
+        assert torch.equal(k, fk[:, :, list(full.slots)]) and torch.equal(v, fv[:, :, list(full.slots)])
+    assert memory.size()["memory_elements"] == 2 * 2 * 4 * 32
+
+    ids, mask = batch["suffix"][:2], batch["suffix_mask"][:2]
+    got = recall.read(memory, ids, mask)[0]
+    hidden = torch.zeros_like(full.mask)
+    hidden[:, list(full.slots)] = 1
+    noise = map_cache(full.cache, lambda x: torch.where(hidden.bool()[:1, None, :, None], x, torch.randn_like(x)))
+    masked = recall.read(replace(full, cache=noise, mask=hidden), ids, mask)[0]  # an equivalent mask over a spoiled source
+    assert_close(got[mask.bool()], masked[mask.bool()], atol=1e-5, rtol=1e-4)
+    assert not torch.allclose(got, recall.read(full, ids, mask)[0], atol=1e-3)
+
+
+# --------------------------------------------------------------------------------- padding, budgets, rules, gradients
+
+
+@pytest.mark.parametrize("method", METHODS, ids=name)
+def test_padded_batch_matches_single_examples(recall, method):
+    todo = episodes()
+    if method.arm in ("gist", "rmt"):
+        todo[1].events = {}
+    batch = collate(todo, MARKERS, PAD)
+    got, rows = logits(recall, method, batch, 5), 0
+    for episode in todo:
+        for query in episode.queries:
+            alone = collate([replace(episode, queries=[query])], MARKERS, PAD)
+            want = logits(recall, method, alone, 5)[0]
+            assert_close(got[rows, : len(want)], want, atol=1e-4, rtol=1e-4)
+            rows += 1
+
+
+@pytest.mark.parametrize("method", [m for m in METHODS if m.slots], ids=name)
+def test_one_write_serves_every_budget(recall, method):
+    batch = collate([replace(e, events={}) for e in episodes()], MARKERS, PAD)
+    ids, mask = batch["suffix"][:2], batch["suffix_mask"][:2]
+    together = recall.write(method, **batch["write"], budgets=(1, 2, 4, 6))
+    for K, memory in together.items():
+        again = recall.write(method, **batch["write"], budgets=(K,))[K]
+        assert_close(recall.read(memory, ids, mask)[0], recall.read(again, ids, mask)[0], atol=1e-5, rtol=1e-4)
+
+
+@pytest.mark.parametrize("access", ["full", "slot_kv", "state"])
+def test_rules_by_hand_and_where_they_agree(recall, access):
+    batch = collate(episodes(), MARKERS, PAD)
+    alphas = {"coconut": [0] * 5, "residual": [1] * 5, "residual_first": [1, 0, 0, 0, 0], "residual_step_decay": [1, 0.5, 0.25, 0.125, 0.0625]}
+    traces = {}
+    for arm in CARRY_ARMS:
+        traces[arm] = []
+        recall.write(Method(arm, access), **batch["write"], budgets=(6,), trace=traces[arm])
+        for t, ((s, x, z), (later, _, _)) in enumerate(zip(traces[arm], traces[arm][1:]), 1):
+            real = batch["write"]["events"].get(t, (None, torch.zeros(2, 1)))[1].sum(1).long()  # event tokens before x_t, by row
+            before = 0 if access == "state" else batch["write"]["document_mask"].sum(1) + t - 1 + (5 * torch.tensor([0, 1]) if t > 3 else 0)
+            p = recall.backbone.hf.transformer.wpe(before + real)
+            assert_close(x, recall.backbone.final_norm(s))
+            assert_close(later, z + alphas[arm][t - 1] * (s - x - p), atol=1e-4, rtol=1e-4)
+    first, second, third = ([traces[arm][t][0] for arm in CARRY_ARMS] for t in range(3))
+    assert all(torch.equal(s, first[0]) for s in first)
+    assert all(torch.equal(s, second[1]) for s in second[1:]) and not torch.allclose(second[0], second[1])
+    assert not torch.allclose(third[1], third[2]) and not torch.allclose(third[2], third[3])
+
+
+def test_identity_ignores_budget_and_equals_the_one_slot_controls(recall):
+    batch = collate([replace(e, events={}) for e in episodes()], MARKERS, PAD)
+    identity = [logits(recall, Method("identity", "state"), batch, K) for K in (1, 2, 6)]
+    assert all(torch.equal(identity[0], other) for other in identity[1:])
+    assert torch.equal(identity[0], logits(recall, Method("coconut", "state"), batch, 1))
+    assert_close(identity[0], logits(recall, Method("rmt", "vectors"), batch, 1))  # one-vector RMT is the same model
+
+
+@pytest.mark.parametrize("method", [m for m in METHODS if m.arm != "question_only"], ids=name)
+def test_reader_gradients_reach_the_document(recall, method, monkeypatch):
+    batch = collate([replace(e, events={}) for e in episodes()], MARKERS, PAD)
+    seen, embed = [], recall.backbone.embed
+
+    def keep(ids):
+        out = embed(ids)
+        if out.requires_grad:
+            out.retain_grad()
+        seen.append(out)
+        return out
+
+    monkeypatch.setattr(recall.backbone, "embed", keep)
+    recall(method, batch, 4).backward()
+    grads = seen[0].grad.norm(dim=-1)
+    assert (grads[batch["write"]["document_mask"].bool()] > 0).all() and (grads[~batch["write"]["document_mask"].bool()] == 0).all()
+
+
+def test_forced_coefficients_turn_one_rule_into_another(recall):
+    batch = collate(episodes(), MARKERS, PAD)
+    for access in ("state", "full"):
+        same = logits(recall, Method("residual_first", access), batch, 6, alphas={t: 0 for t in (1, 2, 3, 4, 5)})
+        assert torch.equal(same, logits(recall, Method("coconut", access), batch, 6))
+        once = logits(recall, Method("coconut", access), batch, 6, alphas={1: 1})
+        assert torch.equal(once, logits(recall, Method("residual_first", access), batch, 6))
+
+
+# ------------------------------------------------------------------------------------------------- synthetic tasks
+
+
+def test_static_conditions_share_everything_but_the_named_change():
+    rng = data.stream("static", "val")
+    row = {"id": "x", "split": "val"} | data.static_row(rng, POOLS, 4, 2)
+    made = {c: static_episode(POOLS, row, c, 4) for c in ("uncued", "cued", "wrong_cue", "uncued_filler", "cued_filler", "twin")}
+    plain, target = made["uncued"], row["queries"][0]
+    assert target == 2 and sorted(row["queries"]) == [0, 1, 2, 3]
+    assert len({len(made[c].document) for c in ("uncued", "cued", "wrong_cue", "twin")}) == 1 and len(plain.document) == 3 + 4 * 4
+    assert len(made["uncued_filler"].document) == len(made["cued_filler"].document) == 3 + 4 * 32
+    differs = lambda a, b: [i for i, (x, y) in enumerate(zip(a.document, b.document)) if x != y]
+    assert differs(plain, made["cued"]) == [1] and made["cued"].document[1] == row["keys"][target] == plain.queries[0].tokens[0]
+    assert made["wrong_cue"].document[1] in row["keys"] and made["wrong_cue"].cue != row["keys"][target]
+    assert differs(plain, made["twin"]) == [3 + 4 * target + 2]
+    assert made["twin"].queries[0].answer == [row["new_value"]] and row["new_value"] not in row["values"]
+    assert [q.answer for q in made["twin"].queries[1:]] == [q.answer for q in plain.queries[1:]]
+    kept = [t for t in made["uncued_filler"].document[3:] if t in row["keys"] + row["values"]]
+    assert kept == [t for pair in zip(row["keys"], row["values"]) for t in pair]
+
+
+def test_edit_worlds_and_answers_by_hand(recall):
+    row = {"id": "x", "split": "val", "load": 4, "keys": [10, 11, 12, 13], "values": [26, 27, 28, 29], "a": 0, "b": 1, "c": 2, "new": 35, "twin": 36}
+    made = {w: edit_episode(POOLS, row, w, 3) for w in data.WORLDS}
+    assert made["target"].document == [4, 5, 3, 10, 2, 26, 3, 11, 2, 27, 3, 12, 2, 28, 3, 13, 2, 29, 3]
+    assert {w: e.events[3] for w, e in made.items()} == {
+        "target": [6, 11, 2, 35, 3], "other": [6, 12, 2, 35, 3], "reaffirm": [6, 11, 2, 27, 3], "twin": [6, 11, 2, 35, 3]}
+    assert {w: [q.answer[0] for q in e.queries] for w, e in made.items()} == {
+        "target": [26, 35], "other": [26, 27], "reaffirm": [26, 27], "twin": [36, 35]}
+    assert all([q.tokens for q in e.queries] == [[10, 2], [11, 2]] for e in made.values())  # the question never tells
+    for access in ("state", "full"):  # equal traces until the event arrives
+        traces = {}
+        for world in ("target", "other"):
+            traces[world] = []
+            recall.write(Method("residual", access), **collate([made[world]], MARKERS, PAD)["write"], budgets=(6,), trace=traces[world])
+        same = [torch.equal(a[0], b[0]) for a, b in zip(traces["target"], traces["other"])]
+        assert same == [True, True, True, False, False]
+
+
+def test_held_out_documents_never_train_and_cells_are_balanced(monkeypatch):
+    monkeypatch.setattr(data, "HELD_OUT", {"val": 6, "test": 12})
+    big = POOLS | {"keys": list(range(100, 4196)), "values": list(range(5000, 5256)), "fillers": list(range(6000, 7024))}
+    for task, cell in (("static", ("load", "cued", "filler")), ("edits", ("load", "t", "world"))):
+        seen = set()
+        held = [r for split in ("val", "test") for r in data.held_out_rows(task, big, split, seen)]
+        assert len(seen) == len(held) and held[:6] == data.held_out_rows(task, big, "val", set())[:6]
+        rows, _ = data.train_rows(task, big, 720, seen)
+        assert not {data.signature(r) for r in rows} & {data.signature(r) for r in held}
+        assert set(Counter(tuple(r[c] for c in cell) for r in rows).values()) == ({30} if task == "static" else {64, 16})
+    monkeypatch.setattr(data, "LOADS", (1, 2))  # so few possible documents that the draws must collide
+    seen = set()
+    held = data.held_out_rows("static", POOLS, "test", seen)
+    rows, redrawn = data.train_rows("static", POOLS, 400, set(seen))
+    assert redrawn > 0 and not {data.signature(r) for r in rows} & {data.signature(r) for r in held}
+
+
+# ------------------------------------------------------------------------------------------------- the whole cycle
+
+
+class Words:
+    """Stands in for the tokenizer. The synthetic tasks only need its padding id."""
+
+    pad_token_id, eos_token_id = PAD, 1
+
+    def decode(self, ids):
+        return " ".join(map(str, ids))
+
+
+CONFIG = """
+model: tiny
+tuning: full
+precision: fp32
+task: {task}
+seeds: [17]
+epochs: 2
+batch_size: 16
+micro_batch: 6
+lr: 1.0e-3
+warmup_frac: 0.05
+weight_decay: 0.01
+grad_clip: 1.0
+step_decay_gamma: 0.5
+budgets: {budgets}
+extrapolated: {extrapolated}
+primary_budget: 6
+primary_loads: {loads}
+primary_step: 3
+eval_batch: 5
+slot_input: norm
+visible_slots: all
+arms:
+  state: [residual]
+"""
+
+
+@pytest.fixture
+def small(monkeypatch, tmp_path):
+    """Tiny data, a tiny model behind the real loaders, and a function that runs one of the programs."""
+    monkeypatch.setattr(data, "LOADS", (1, 2, 4))
+    monkeypatch.setattr(data, "EDIT_LOADS", (4,))
+    monkeypatch.setattr(data, "HELD_OUT", {"val": 7, "test": 8})
+    monkeypatch.setattr(data, "FOLDER", tmp_path / "records")
+    monkeypatch.setattr(runs, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(runs, "describe", lambda cfg, model: {"config": cfg})
+
+    def fresh(cfg, arm, seed):
+        torch.manual_seed(0)
+        size = GPT2Config(vocab_size=64, n_embd=32, n_layer=2, n_head=4, n_positions=128, initializer_range=0.2,
+                          resid_pdrop=0.0, embd_pdrop=0.0, attn_pdrop=0.0)
+        return LatentReasoner(GPT2Backbone(GPT2LMHeadModel(size).float(), list(MARKERS))), Words()
+
+    monkeypatch.setattr(runs, "build_model", fresh)
+    (tmp_path / "records").mkdir()
+    (tmp_path / "records" / "pools.json").write_text(json.dumps(POOLS))
+    for task in data.TASKS:
+        data.prepare(task, POOLS, Words(), n_train=90)
+
+    def run(module, config, access, arm, *more):
+        monkeypatch.setattr(sys, "argv", ["program", "--config", str(config), "--access", access, "--arm", arm, "--seed", "17", *more])
+        module.main()
+
+    def config(name, task, budgets="[1, 2, 4, 6]", extrapolated="[12]", loads="[2, 4]"):
+        path = tmp_path / f"recall_{name}.yaml"
+        path.write_text(CONFIG.format(task=task, budgets=budgets, extrapolated=extrapolated, loads=loads))
+        return path
+
+    return run, config
+
+
+def test_train_resume_reload_and_score(small, monkeypatch, capsys):
+    run, config = small
+    broken, straight = config("broken", "static"), config("straight", "static")
+    order = train.epoch_order
+
+    def interrupt(n, seed, stage, epoch):
+        if epoch == 1:
+            raise KeyboardInterrupt
+        return order(n, seed, stage, epoch)
+
+    monkeypatch.setattr(train, "epoch_order", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        run(train, broken, "state", "residual")
+    with pytest.raises(SystemExit, match="not finished"):
+        run(evaluate, broken, "state", "residual", "--split", "val")
+    monkeypatch.setattr(train, "epoch_order", order)
+    run(train, broken, "state", "residual")
+    assert "resuming after epoch 1" in capsys.readouterr().out
+    run(train, straight, "state", "residual")
+    folders = [runs.folder(runs.load(c), "state", "residual", 17) for c in (broken, straight)]
+    weights = [torch.load(f / "best.pt", weights_only=True) for f in folders]
+    assert weights[0].keys() == weights[1].keys() and all(torch.equal(weights[0][n], weights[1][n]) for n in weights[0])
+    assert not (folders[0] / "resume.pt").exists() and folders[0].parts[-4:] == ("broken", "state", "residual", "seed17")
+
+    # Settings are part of a run. Another access condition has its own folder, so nothing can be reused there.
+    text = straight.read_text()
+    straight.write_text(text.replace("step_decay_gamma: 0.5", "step_decay_gamma: 0.25"))
+    for module, more in ((train, ()), (evaluate, ("--split", "val"))):
+        with pytest.raises(SystemExit, match="step_decay_gamma"):
+            run(module, straight, "state", "residual", *more)
+    straight.write_text(text)
+    with pytest.raises(SystemExit, match="not finished"):
+        run(evaluate, straight, "slot_kv", "residual", "--split", "val")
+
+    run(evaluate, straight, "state", "residual", "--split", "val")
+    got, rows = np.load(folders[1] / "eval" / "val.npz"), data.load_rows("static", "val")
+    chosen = json.loads((folders[1] / "selection.json").read_text())["selected"]
+    gold = np.array([r["values"][r["queries"][0]] for r in rows])
+    right, loads = got["uncued.pred"][:, 0, 3] == gold, np.array([r["load"] for r in rows])
+    assert got["uncued.budgets"].tolist() == [1, 2, 4, 6, 12] and got["uncued.pred"].shape == (21, 4, 5)
+    assert chosen["score"] == pytest.approx(np.mean([right[loads == n].mean() for n in (2, 4)]))  # the saved file is the chosen epoch
+    assert (got["uncued.pred"][loads == 1][:, 1:] == -1).all() and (got["uncued.pred"][loads == 4] >= 0).all()
+    same = got["uncued.nll"][:, 0, :4]
+    assert np.allclose(got["run_as_residual_first.nll"][:, 0, :2], same[:, :2]) and not np.allclose(got["run_as_coconut.nll"][:, 0, 1:], same[:, 1:])
+    assert np.allclose(got["run_as_coconut.nll"][:, 0, 0], same[:, 0])
+    assert got["motion"].shape == (21, 11, 3) and np.isnan(got["motion"][:, -1, 2]).all() and np.isfinite(got["motion"][:, :-1]).all()
+
+
+@pytest.mark.parametrize("access, arm", [("slot_kv", "gist"), ("vectors", "rmt"), ("full", "coconut"), ("full", "question_only"), ("state", "identity")])
+def test_every_kind_of_memory_trains_and_scores(small, access, arm):
+    run, config = small
+    path = config("kinds", "static")
+    run(train, path, access, arm)
+    run(evaluate, path, access, arm, "--split", "test")
+    got = np.load(runs.folder(runs.load(path), access, arm, 17) / "eval" / "test.npz")
+    assert ("slots_only.pred" in got) == (access == "full" and arm == "coconut") and ("swapped.pred" in got) == (arm != "question_only")
+    assert got["cued.pred"].shape == (24, 1, 1 if arm in ("question_only", "identity") else 4)
+    if arm == "question_only":  # nothing about the document reaches the reader
+        assert np.array_equal(got["cued.nll"], got["uncued.nll"][:, :1]) and np.array_equal(got["cued.nll"], got["wrong_cue.nll"])
+
+
+@pytest.mark.parametrize("access, arm", [("state", "coconut"), ("full", "residual"), ("slot_kv", "residual_step_decay"), ("full", "direct"), ("state", "identity")])
+def test_edit_runs_and_the_forced_coefficient(small, access, arm):
+    run, config = small
+    path = config("edits", "edits", "[6]", "[]", "[4]")
+    run(train, path, access, arm)
+    run(evaluate, path, access, arm, "--split", "val")
+    got = np.load(runs.folder(runs.load(path), access, arm, 17) / "eval" / "val.npz")
+    assert got["worlds.pred"].shape == (7, 4, 3, 2) and got["no_event.nll"].shape == (7, 2)
+    target = got["worlds.nll"][:, 0, 1]  # world "target", transition 3
+    if arm in CARRY_ARMS:
+        same = {"coconut": "alpha0", "residual": "alpha1"}.get(arm)
+        close = {a: np.allclose(got[f"{a}.nll"], target, atol=1e-4) for a in ("alpha0", "alpha1")}
+        assert close == {"alpha0": same == "alpha0", "alpha1": same == "alpha1"}
+    if arm == "identity":  # it cannot take in an event
+        assert np.allclose(got["worlds.nll"][:, 0, :, 0], got["no_event.nll"][:, None, 0], atol=1e-5)
+
+
+def test_transplanted_first_state_reproduces_the_donor(recall):
+    """State access: s_1 is all that later transitions know of the document, so the twin's s_1 gives the twin's logits."""
+    row = {"id": "x", "split": "val"} | data.static_row(data.stream("static", "val"), POOLS, 4, 1)
+    original, twin = (collate([static_episode(POOLS, row, c, 2)], MARKERS, PAD) for c in ("uncued", "twin"))
+    for arm in ACCESS["state"]:
+        method = Method(arm, "state")
+        donor = recall.core.start(twin["write"]["document"], twin["write"]["document_mask"]).s
+        moved = recall.vector_memory(recall.strict_states(donor, method, {}, 6)[-1])
+        read = lambda memory: recall.backbone.lm_head(recall.read(memory.take(original["owner"]), original["suffix"], original["suffix_mask"])[0][:, 2])
+        assert torch.equal(read(moved), read(recall.write(method, **twin["write"], budgets=(6,))[6]))
+        assert not torch.allclose(read(moved), read(recall.write(method, **original["write"], budgets=(6,))[6]))

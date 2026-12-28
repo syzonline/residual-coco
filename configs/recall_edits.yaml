@@ -1,0 +1,14 @@
+# One binding is overwritten after the document is gone, another one has to survive. Always six slots.
+inherit: recall.yaml
+task: edits
+budgets: [6]
+extrapolated: []
+primary_step: 3                  # transition at which the event arrives. 1, 3 and 5 are trained and evaluated
+primary_loads: [4, 8, 16]
+arms:
+  state: [coconut, residual, residual_step_decay, residual_first, identity]
+  full: [direct, question_only, coconut, residual, residual_step_decay]
+  slot_kv: [coconut, residual, residual_step_decay]
+core:                            # repeated at every seed
+  state: [coconut, residual, residual_step_decay, residual_first, identity]
+  full: [direct, question_only]

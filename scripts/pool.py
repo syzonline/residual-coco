@@ -31,7 +31,8 @@ logs.mkdir(parents=True, exist_ok=True)
 def run(command):
     gpu = gpus.get()
     # The log name comes from the first program of the line, for example train_gsm_main_residual_17.log.
-    parts = re.findall(r"(\w+)\.py|configs/(\w+)\.yaml|--arm (\w+)|--seed (\d+)", command.split("&&")[0])
+    names = r"-m [\w.]*\b(\w+)|(\w+)\.py|configs/(\w+)\.yaml|--access (\w+)|--arm (\w+)|--seed (\d+)"
+    parts = re.findall(names, command.split("&&")[0])
     log = logs / ("_".join("".join(p) for p in parts) + ".log")
     print(f"[gpu {gpu}] start  {command}\n         log    {log}", flush=True)
     with open(log, "a") as f:

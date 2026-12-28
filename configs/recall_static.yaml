@@ -1,0 +1,16 @@
+# Delayed random key-value recall: the query is unknown when the memory is written.
+inherit: recall.yaml
+task: static
+primary_loads: [2, 4, 8, 16]     # macro average of the primary endpoint, R - C under state access
+pilot:
+  state: [coconut, residual, residual_step_decay, identity]
+  full: [direct, question_only]
+arms:
+  state: [coconut, residual, residual_step_decay, identity, residual_first]
+  full: [direct, question_only, coconut, residual, residual_step_decay, pause]
+  slot_kv: [coconut, residual, residual_step_decay, pause, gist]     # pause here is Gist with one shared embedding
+  vectors: [rmt]
+core:                            # repeated at every seed
+  state: [coconut, residual, residual_step_decay, identity, residual_first]
+  full: [direct, question_only, coconut, residual]
+  slot_kv: [coconut, residual]
