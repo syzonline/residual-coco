@@ -633,24 +633,75 @@ def edit_figure(study, tables, path):
 
 
 def text_figure(study, tables, path):
+    """Exact match by slots under every access condition that has slots, and the paired difference to C under state access."""
+    from analyze import MUTED
     from analyze_step_decay import new_axes
 
-    look, budgets = styles(), study.cfg["budgets"]
-    fig, axes = new_axes(2, (9.2, 4.1), sharey=True)
-    for ax, access in zip(axes, ("state", "full")):
-        arms = [arm for a, arm in study.cells if a == access and study.seeds((a, arm))]
+    look, budgets, K0 = styles(), study.cfg["budgets"], study.cfg["primary_budget"]
+    shown = [a for a in ("state", "full") if any(study.seeds((a, arm)) for arm in CARRY_ARMS)]
+    fig, axes = new_axes(len(shown) + 1, (4.6 * (len(shown) + 1), 4.1))
+    level = lambda access, arm: float(study.scores(access, arm, study.seeds((access, arm)), K0).mean() * 100)
+    for ax, access in zip(axes, shown):
+        arms = [arm for a, arm in study.cells if a == access and study.seeds((a, arm)) and arm in (*CARRY_ARMS, "identity", "direct")]
         for shift, arm in enumerate(arms):
-            seeds = study.seeds((access, arm))
-            if arm in ("identity", "direct", "question_only"):
-                level = study.scores(access, arm, seeds, study.cfg["primary_budget"]).mean() * 100
-                ax.axhline(level, color=look[arm]["color"], linewidth=1.5, linestyle=look[arm]["linestyle"])
-                ax.annotate(SHORT[arm], (budgets[-1], level), xytext=(0, 3), textcoords="offset points", ha="right", fontsize=7.5)
+            if arm not in CARRY_ARMS:
+                ax.axhline(level(access, arm), color=look[arm]["color"], linewidth=1.5, linestyle=look[arm]["linestyle"])
+                ax.annotate(SHORT[arm], (budgets[-1], level(access, arm)), xytext=(0, 3), textcoords="offset points", ha="right", fontsize=8)
                 continue
-            found = [summary(study.main, study.scores(access, arm, seeds, K)) for K in budgets]
+            found = [summary(study.main, study.scores(access, arm, study.seeds((access, arm)), K)) for K in budgets]
             draw(ax, [K + 0.06 * (shift - len(arms) / 2) for K in budgets], *([f[k] for f in found] for k in ("mean", "low", "high")), arm, look)
-        ax.set(title=access, xticks=budgets, xlabel="Slots before the question (K)")
-    axes[0].set_ylabel("Exact match, %")
-    finish(fig, axes, look, [arm for arm in look if arm in CARRY_ARMS and any(b == arm and study.seeds((a, b)) for a, b in study.cells)], path)
+        ax.set(title=f"{access}: exact match, %", xticks=budgets, xlabel="Slots before the question (K)")
+        ax.set_ylim(0, None)
+    anchors = [f"{SHORT[a]} ({what}) {level('full', a):.0f}%" for a, what in (("direct", "sees the text"), ("question_only", "no text")) if study.seeds(("full", a))]
+    if anchors and shown == ["state"]:
+        axes[0].annotate("Not drawn: " + ", ".join(anchors), (0.02, 0.03), xycoords="axes fraction", fontsize=8, color=MUTED)
+    axes[-1].axhline(0, color=MUTED, linewidth=1)
+    for shift, arm in enumerate((R, DECAY, "identity")):
+        rows = [r for r in tables["contrasts"] if (r["access"], r["difference"], r["score"]) == ("state", f"{SHORT[arm]} − {SHORT[C]}", "EM")]
+        if rows:
+            draw(axes[-1], [int(r["K"]) + 0.06 * (shift - 1) for r in rows], *([r[k] for r in rows] for k in ("points", "low", "high")), arm, look)
+    axes[-1].set(title="state: difference to C, points", xticks=budgets, xlabel="Slots before the question (K)")
+    finish(fig, axes, look, [arm for arm in look if arm in (*CARRY_ARMS, "identity") and any(b == arm and study.seeds((a, b)) for a, b in study.cells)], path)
+
+
+def overview_figure(split, path):
+    """The four results of the summary under state access: recall by slots, both facts right after an edit, SQuAD by slots, and what each
+    transition of the edit task leaves of the first state."""
+    from analyze import MUTED
+    from analyze_step_decay import LINE, new_axes
+
+    look, order = styles(), (C, FIRST, DECAY, R, "identity")
+    static, edits, text = Static("static", split), Edits("edits", split), Text("short_squad", split)
+    fig, axes = new_axes(4, (10, 7.4), rows=2)
+    for ax, study, title in ((axes[0], static, "Delayed recall: right answers, %"), (axes[2], text, "Question about a SQuAD sentence: exact match, %")):
+        budgets, arms = study.cfg["budgets"], [a for a in order if study.seeds(("state", a))]
+        for shift, arm in enumerate(arms):
+            seeds = study.seeds(("state", arm))
+            if arm == "identity":
+                level = float(study.main.mean(study.scores("state", arm, seeds, budgets[-1])).mean() * 100)
+                ax.axhline(level, color=look[arm]["color"], linewidth=1.5, linestyle=look[arm]["linestyle"])
+                continue
+            found = [summary(study.main, study.scores("state", arm, seeds, K)) for K in budgets]
+            draw(ax, [K + 0.07 * (shift - len(arms) / 2) for K in budgets], *([f[k] for f in found] for k in ("mean", "low", "high")), arm, look)
+        ax.set(title=title, xticks=budgets, xlabel="Slots before the question")
+        ax.set_ylim(0, None)
+    arms = [a for a in order if edits.seeds(("state", a))]
+    for place, arm in enumerate(reversed(arms)):
+        found = {k: summary(edits.main, v) for k, v in edits.rates(edits.predictions("state", arm, edits.seeds(("state", arm)), "worlds", "target", edits.cfg["primary_step"])).items()}
+        both = found["joint"]
+        axes[1].barh(place, both["mean"], height=0.55, color=look[arm]["color"])
+        axes[1].errorbar(both["mean"], place, xerr=[[both["mean"] - both["low"]], [both["high"] - both["mean"]]], color=MUTED, linewidth=1)
+        axes[1].annotate(f"{both['mean']:.0f}   (kept {found['keep']['mean']:.0f}, changed {found['update']['mean']:.0f})", (both["high"], place), xytext=(6, 0),
+                         textcoords="offset points", va="center", fontsize=8.5)
+    axes[1].set(title="One fact changed, another kept: both right, %", yticks=range(len(arms)), yticklabels=[SHORT[a] for a in reversed(arms)], xlim=(0, 100))
+    axes[1].grid(False)
+    for arm in (a for a in arms if a in CARRY_ARMS):
+        cosine = np.median(movement(edits, "state", arm)[..., 5], 0)
+        axes[3].plot(range(1, len(cosine) + 1), cosine, **LINE | look[arm])
+    axes[3].axvline(edits.cfg["primary_step"] + 0.5, color=MUTED, linewidth=1, linestyle=(0, (1, 3)))
+    axes[3].annotate("the fact changes", (edits.cfg["primary_step"] + 0.5, 0.03), xytext=(5, 0), textcoords="offset points", fontsize=8.5, color=MUTED)
+    axes[3].set(title="Edit task: likeness of the stored content to slot 1 (cosine)", xlabel="Slot", ylim=(0, 1.03))
+    finish(fig, axes, look, [a for a in order if any(s.seeds(("state", a)) for s in (static, edits, text))], path)
 
 
 # --------------------------------------------------------------------------------------------------------- report
@@ -735,7 +786,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--study", nargs="+", choices=STUDIES, default=STUDIES)
     parser.add_argument("--split", nargs="+", choices=["val", "test"], default=["val", "test"])
+    parser.add_argument("--overview", metavar="PNG", help="draw the figure of the summary from the first split instead")
     args = parser.parse_args()
+    if args.overview:
+        overview_figure(args.split[0], args.overview)
+        return
     for name in args.study:
         for split in args.split:
             task = load(ROOT / "configs" / f"recall_{name}.yaml")["task"]
