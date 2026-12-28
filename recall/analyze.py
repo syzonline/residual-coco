@@ -598,10 +598,10 @@ def edit_figure(study, tables, path):
                 x, y = rates["keep"], rates["update"]
                 ax.errorbar(x["mean"], y["mean"], xerr=[[x["mean"] - x["low"]], [x["high"] - x["mean"]]], yerr=[[y["mean"] - y["low"]], [y["high"] - y["mean"]]],
                             color=look[arm]["color"], marker=look[arm]["marker"], markersize=8, linewidth=1.2)
-                ax.annotate(f"{SHORT[arm]}, both {rates['joint']['mean']:.0f}", (x["mean"], y["mean"]), xytext=(7, 5), textcoords="offset points", fontsize=7.5)
-        ax.set(title=access, xlabel="Untouched fact still right, %", xlim=(-3, 118), ylim=(-3, 106))
+                ax.annotate(f"{rates['joint']['mean']:.0f}", (x["mean"], y["mean"]), xytext=(0, 8), textcoords="offset points", ha="center", fontsize=8.5)
+        ax.set(title=f"{access} (number: both facts right, %)", xlabel="Untouched fact still right, %", xlim=(-4, 106), ylim=(-4, 110))
     axes[0].set_ylabel("Edited fact answered with the new value, %")
-    fig.savefig(path, dpi=170)
+    finish(fig, axes, look, [arm for arm in look if any(arm == b and study.seeds((a, b)) for a, b in study.cells)], path)
 
 
 def text_figure(study, tables, path):
