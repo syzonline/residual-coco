@@ -11,7 +11,7 @@ later improvement of Coconut (C)?
 
 ## What the archived pair shows
 
-I recomputed the brief's numbers from `results/tables/` and all of them match. Validation, 500 questions, one seed:
+I recomputed the brief's numbers from `results/tables/` (in git at `965f453`) and all of them match. Validation, 500 questions, one seed:
 
 | | C | R |
 |---|---|---|

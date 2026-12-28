@@ -1,0 +1,4 @@
+models,C,R,"R − C, pp",95% CI,per seed
+trained with 2 slots,22.1,21.099999999999998,-1.0,"[-3.2, 1.2]",-1.8 / -0.2
+"trained with 6 slots, stopped after 2",13.700000000000001,18.0,4.3,"[1.9, 6.7]",+4.8 / +3.8
+"trained with 6 slots, all used",24.8,23.1,-1.7,"[-4.1, 0.7]",-3.0 / -0.4

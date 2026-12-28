@@ -1,0 +1,4 @@
+arm,seed 17,seed 29,seed 43
+Explicit CoT,done,done,done
+C,done,done,pending
+R,done,done,pending

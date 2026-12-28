@@ -4,11 +4,13 @@ Does carrying the raw, unnormalized state from one latent slot to the next impro
 what crosses the boundary between consecutive latent slots, and runs the interventions needed to explain any difference. "Residual Coconut" is a working
 name, not a priority claim.
 
+**It does not, in the setting tested here.** The root cause, the evidence and what can be concluded from it are in [results/SUMMARY.md](results/SUMMARY.md).
+
 - **Current study: step decay on GPT-2** (main part finished). The first transition uses the full residual update, later ones fade back to plain Coconut.
-  This does not improve Coconut: −0.7 points [−1.9, 0.4] on the test set over three seeds. The full residual is 1.7 points worse [−2.9, −0.4]. Results and
-  analysis: [results/gpt2_step_decay/SUMMARY.md](results/gpt2_step_decay/SUMMARY.md). A follow-up with older slots hidden is running, see below.
+  This does not improve Coconut: −0.7 points [−1.9, 0.4] on the test set over three seeds. The full residual is 1.7 points worse [−2.9, −0.4]. A follow-up
+  with older slots hidden is running, see below.
 - **Earlier study: Coconut against Residual Coconut** (finished). No gain on GPT-2 (one seed, −1.4 points [−4.8, 2.0]) and no test of the rule on
-  Qwen2.5-0.5B, whose models ignore their latent slots. Results, settings and analysis are in [results/SUMMARY.md](results/SUMMARY.md).
+  Qwen2.5-0.5B, whose models ignore their latent slots. Its results are no longer in the checkout and stay in git: `git show 965f453:results/SUMMARY.md`.
 
 ## Current study: step decay
 
@@ -41,7 +43,8 @@ bash scripts/run_step_decay.sh report                                # tables an
 - `GPUS=0,0,0,0` runs four jobs side by side on one 48 GB card, which trains 1.6 times as fast as two.
 - Rerun the same command after an interruption. Finished runs, predictions and probes are skipped, and a run resumes after its last finished stage.
 - A finished run is reused only if its settings match the config. After changing a setting, copy the config under a new name.
-- Reports go to `results/<config>/<split>/report.md`, for `gpt2_step_decay`, `gpt2_step_decay_native2` and `gpt2_state_only`.
+- Reports go to `results/<config>/<split>/report.md`, for `gpt2_step_decay`, `gpt2_step_decay_native2` and `gpt2_state_only`. The main study also draws
+  `results/root_cause.png`. `results/SUMMARY.md` is written by hand from these tables.
 - `state` asks whether the carry helps when it is the only memory. With `visible_slots: newest`, a slot attends to the question and itself, and the answer
   to the question and the last slot. Predictions: [DESIGN.md](results/gpt2_state_only/DESIGN.md).
 
@@ -96,8 +99,8 @@ Python 3.10 to 3.12, a CUDA GPU, `git` and `wget`. GPUs older than Ampere have n
 
 ## Earlier study
 
-Its scripts and configs still run as they did. Follow-ups that never ran (ProsQA, original GSM8K, Qwen2.5-1.5B, LoRA, 12 trained slots) were removed and
-remain in git at `965f453`.
+Its scripts and configs still run as they did. Its results, and follow-ups that never ran (ProsQA, original GSM8K, Qwen2.5-1.5B, LoRA, 12 trained slots),
+were removed and remain in git at `965f453`. `git archive 965f453 results | tar x -C <folder>` writes a copy of the old results there.
 
 | Script | What it ran | Configs |
 |---|---|---|

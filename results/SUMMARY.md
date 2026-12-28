@@ -1,282 +1,171 @@
-# Residual Coconut: results, settings and analysis
+# Why the residual does not help Coconut
 
-Status on 2026-12-26. All approved runs are finished and nothing is running. Numbers come from the files in [`tables/`](tables)
-unless a source is named, and [section 9](#9-files) says which file holds what.
+Status on 2026-12-27. The main study is finished: 18 GPT-2 runs, three seeds, test set scored. Two results are still being trained and will be added
+here: the third seed of the two-slot pairs, and the runs with older slots hidden ([design](gpt2_state_only/DESIGN.md)), which test the root cause directly.
 
-## 1. In short
+## In short
 
-**Question.** At six latent slots, does carrying the raw, unnormalized state from one slot to the next improve Coconut on GSM8K?
+**The idea fails in this setting.** Carrying the raw state from slot to slot makes Coconut 1.7 points worse on the GSM8K test set. Fading the carry brings
+it back to about Coconut's level, not above it.
 
-**Answer so far: no gain found on GPT-2, the only model here that can test it.**
+**Root cause: the residual protects information that Coconut does not lose, and the protection has a price.**
 
-| Model | Scored on | Coconut (C) | Residual Coconut (R) | R − C, points | Does it use its slots? |
+1. **Nothing to protect.** Every latent slot stays readable through attention, so later slots can look up earlier results without any carry.
+2. **The price.** The carried sum grows with every slot, so each new update counts for less. From slot 4 on, the input hardly changes and the slots
+   contribute little.
+3. **The early lead is not a gain.** Residual Coconut answers more questions after two slots because training moves the work forward, not because more
+   work gets done.
+
+**Judgement.** Failure can be declared for GPT-2 small on GSM8K with six visible slots and this training budget, and not beyond that. Point 2 is well
+supported, point 3 as well, though partly on two seeds. Point 1 is probable, and the runs with hidden slots will support or refute it.
+
+## 1. Results
+
+A *slot* is a latent position between question and answer. Slot $t$ reads the normalized state $s_t$ and computes an update $\Delta_t$; its output is $z_t$.
+The *carry* is the old state that is added to the update: $s_{t+1}=(1-\alpha_t)\,z_t+\alpha_t\,(s_t+\Delta_t)$.
+
+| Arm | Next slot starts from | Test, % right | Per seed | Against C, points | Interval over seeds |
 |---|---|---|---|---|---|
-| GPT-2 small, 1 seed | validation, 500 questions | 23.2% | 21.8% | −1.4 [−4.8, 2.0] | yes |
-| Qwen2.5-0.5B, 3 seeds | test, 1,319 questions | 15.7% | 15.4% | −0.4 [−1.4, 0.6] | no |
+| C, Coconut | the last output, $\alpha=0$ | **22.1** | 22.0 / 21.5 / 22.8 | – | – |
+| First | the full carry once, then as C | 21.6 | 21.2 / 22.9 / 20.8 | −0.5 [−1.7, 0.7] | [−4.8, 3.8] |
+| **StepDecay**, the main method | a carry halved at every step | **21.4** | 21.0 / 22.3 / 20.8 | **−0.7 [−1.9, 0.4]** | [−4.2, 2.7] |
+| R, Residual Coconut | the full carry at every step, $\alpha=1$ | 20.4 | 20.2 / 20.8 / 20.2 | −1.7 [−2.9, −0.4] | [−4.0, 0.6] |
+| Pause | nothing: one learned vector in every slot | 20.1 | 21.2 / 18.7 / 20.4 | −2.0 [−3.4, −0.7] | [−4.6, 0.6] |
+| Direct | no slots | 19.2 | 18.5 / 19.9 / 19.2 | −2.9 [−4.3, −1.5] | [−5.7, −0.2] |
+| Explicit CoT | written steps, the starting model of every arm | 32.3 | 31.6 / 33.1 / 32.4 | | |
 
-- **The Qwen result says nothing about the rule.** Those models answer equally well without slots, or with another question's slots.
-  How the slots are linked cannot matter there.
-- **On GPT-2 both models need their slots, but use them differently.** C improves with every added pair of slots. R gets most of its
-  gain from the first two and little from the other four.
-- **Likely reason.** R's state only grows, so each slot reads something close to a running average of everything written so far, and
-  that average changes less and less. This fits the slot measurements. It is not proven.
-- **Largest gap.** We never trained a GPT-2 model without usable slots. So we can say that the trained models depend on their slots,
-  not that latent steps raise accuracy at this training budget.
-- **GPT-2 is preliminary.** One seed, validation only. The pair has not been scored on the test set.
+Exact match of the numeric answer on 1,319 questions. The first interval (95%) resamples the questions and holds for these trained models. The second covers
+the luck of a training run, estimated from three seeds only.
 
-## 2. Terms
+## 2. Root cause
 
-| Term | Meaning |
+![Accuracy by slots used, turn of the input, cost of replaced slots, cost of removed links](root_cause.png)
+
+The table shows what each arm does inside its slots. Intervals are in the reports ([test](gpt2_step_decay/test/report.md),
+[validation](gpt2_step_decay/val/report.md), [two slots](gpt2_step_decay_native2/test/report.md)).
+
+| | Measured | C | First | StepDecay | R |
+|---|---|---|---|---|---|
+| | **What links the slots** (validation, points lost) | | | | |
+| 1 | Attention from later to older slots removed | 10.4 | 9.9 | 7.0 | 1.4 |
+| 2 | Carry removed | has none | 1.7 | 1.3 | 4.0 |
+| 3 | Answer sees only the last slot | 14.1 | 13.9 | 12.6 | 10.3 |
+| | **What the later slots do** | | | | |
+| 4 | Turn of the input at slots 2 to 6, degrees (validation) | 31, 37, 36, 36, 33 | 37, 38, 43, 39, 34 | 35, 35, 34, 36, 34 | 38, 20, 11, 7, 5 |
+| 5 | Another question's input in slot 4, points lost (test) | 14.9 | 13.0 | 12.3 | 2.8 |
+| 6 | Slot 4's input repeated in slots 5 and 6, points lost (test) | 2.9 | 2.6 | 2.4 | 0.4 |
+| 7 | Wrong after two slots, right after six (test, of 3,957) | 553 | 529 | 486 | 263 |
+| | **When the answer is there** | | | | |
+| 8 | Right after 2 / 4 / 6 slots, % (test) | 10.7 / 19.7 / 22.1 | 10.8 / 19.6 / 21.6 | 12.3 / 19.9 / 21.4 | 16.7 / 19.4 / 20.4 |
+| 9 | Result of the first step readable by slot 2 / slot 6, % (validation) | 28 / 64 | 36 / 65 | 35 / 64 | 54 / 60 |
+| 10 | Right when trained with two slots, % (test, seeds 17 and 29) | 19.9 | – | – | 20.3 |
+
+Row 7 counts 1,319 questions at three seeds. In row 9 a result is readable if its first token is among the five most likely next tokens at one of these
+slots. For the result of another question this happens in 23 to 27% of the cases.
+
+### There is nothing to protect
+
+- **Attention already links Coconut's slots.** Cutting it costs C 10.4 points [7.3, 13.7]. The same cut costs R 1.4 [−0.5, 3.4], so C's loss is not just the
+  shock of being cut (row 1).
+- **The answer reads the older slots directly in every arm,** even in R, whose last state contains everything before it (row 3).
+- **Where the sum cannot grow, the carry brings nothing.** Trained with two slots, R − C is +0.4 points [−1.0, 1.8]. With a single carry in six slots
+  (First) it is −0.5 [−1.7, 0.7].
+- **Forgetting in the state does not hold Coconut back.** Each of its updates is 11 to 17 times as large as what remains of the old state, and it is still the best arm.
+
+### The growing sum weakens the later slots
+
+- **The input stops moving.** R's state grows from 16 to 96 over five slots while each update stays near 21. A slot reads only the direction of the
+  state, and that turns less and less (row 4).
+- **So the later slots contribute little.** A wrong input in slot 4 costs R 2.8 points and C 14.9 (row 5). Repeating slot 4's input in the last two slots costs
+  R 0.4 [−0.1, 0.8] and C 2.9 [1.9, 3.9] (row 6).
+- **This is where R falls behind.** After four slots it is level with C, −0.3 [−1.6, 1.0]. From slots 5 and 6 it gains 1.4 points less [0.3, 2.5].
+- **Stopping the growth undoes it.** First and StepDecay keep the first carry and drop or fade the rest. Turn, slot dependence and corrections return (rows 4 to 7).
+- **It starts early in training.** After the stage with four slots, a wrong input in slot 4 adds 0.2 nats to R's loss and 1.3 to C's (validation).
+
+### The early lead is the same work done sooner
+
+- **The carry does not produce it.** R, First and StepDecay compute the same function up to slot 2, yet only R answers well there (row 8). Pause passes no
+  state on at all and answers 18.9% after two slots.
+- **Coconut catches up when it is trained for two slots** (row 10). At the same seeds, six-slot models stopped after two are 6.5 points apart [5.0, 8.1].
+- **R finds the first result sooner, not more often.** By slot 2 it is readable in 54% of the questions, against 28% in C, which is chance level. By slot 6 it is
+  60% and 64% (row 9).
+
+### Why a fading carry stops at Coconut's level
+
+It removes the price, and there is no benefit left to collect. The later slots work again and most of the early lead is gone. The model does not use the faded
+carries: setting the third or fifth coefficient to zero changes the loss by 0.00 nats (validation).
+
+## 3. Other explanations
+
+| Explanation | Evidence | Verdict |
+|---|---|---|
+| R only needs more training | In the last epoch both arms still gain about 3 points on validation, but the gap does not close: −1.1, then −1.4. C's validation loss still falls (−0.05 / −0.05 / −0.00 by seed), R's does not (+0.04 / +0.00 / +0.02) | Not supported. Longer schedules were not tested |
+| The decay rate is wrong | Carrying once, halving, and carrying fully give 21.6, 21.4 and 20.4%, all below C | Unlikely. A gain under about 1.5 points would not be visible here |
+| The rule helps if it is only applied at test time | With fixed weights, every arm is best with the rule it was trained with (validation) | Not supported |
+| The slots do not matter in this model | Another question's slots take C from 22.1 to 2.9% | Excluded |
+| A programming error | All arms share one code path and differ in one coefficient. Tests recompute the rollouts independently. A published GPT-2 Coconut scores 35.4% in this evaluator (validation) | Unlikely |
+| Chance | R is below C at every seed, and its answer loss is higher by 0.10 nats [0.04, 0.15] | Unlikely for R, open for the small differences of First and StepDecay |
+
+## 4. What speaks against this account
+
+- **The mechanism changes far more than the accuracy.** R depends on slot 4 a fifth as much as C and loses 1.7 points. Most of the lost late work is made up for in
+  the first slots.
+- **More movement does not reliably mean more corrections.** Across the questions of one arm this holds in C. In First and StepDecay the middle third
+  is best (validation).
+- **The recovery is not certain in accuracy.** StepDecay is 1.0 point above R [−0.2, 2.1] and First 1.2 [−0.1, 2.5]. Only their answer losses are clearly
+  lower, by 0.07 [0.02, 0.12] and 0.06 nats [0.01, 0.12].
+- **Removing a link from a finished model is a rough test.** The models never trained with the cut. This is why C and R are now trained with older slots hidden.
+
+## 5. Judgement
+
+| Claim | How sure | Why |
+|---|---|---|
+| The full carry does not improve Coconut here | Established for this setting | Worse at every seed. Neither interval allows a gain above 0.6 points |
+| A single or fading carry does not improve it either | Probable | No gain measured. For these models at most 0.7 points are possible, for new seeds up to 3.8 |
+| The growing sum weakens R's later slots | Well supported | Seen in the state, in the replaced slots and during training, and undone by both arms that stop the growth |
+| This is why R ends below C | Probable | The gap opens in slots 5 and 6, where R's input has almost stopped moving |
+| R's early lead is not extra work | Well supported | Three arms share the function up to slot 2 and only R leads there. A two-slot Coconut catches up (two seeds) |
+| Attention makes the carry superfluous | Probable, direct test running | Removed links, and no gain where the sum cannot grow |
+| The same holds for other models, tasks or longer training | Unknown | Not tested |
+
+**What the data support:** "On GPT-2 small and GSM8K, carrying the raw state across six latent slots does not improve Coconut (−1.7 points on the test set, 95% interval
+[−2.9, −0.4], three seeds). Halving the carry at every step brings accuracy back to about Coconut's level, not above it (−0.7 [−1.9, 0.4])."
+
+**What they do not support:** that a residual state never helps latent reasoning, that StepDecay equals Coconut, or that attention is the proven cause.
+
+**What could change this judgement**
+
+- **The runs with older slots hidden.** If R wins when the state is the only memory, the idea has a condition under which it works, and point 1 holds. If C and R
+  are level, one state is enough without a residual and attention is not the reason. If R loses there too, the growing sum is harmful by itself.
+- **A longer schedule.** These models train 5 latent epochs, the original Coconut 22, and C reaches 22.1% here against the 34.1% of the paper.
+
+**What I would do.** Stop varying the carry in this setting: from R to C, every step toward less carry was level or better. Passing C's state on is worth only 2.0 points
+over Pause, while written steps score 10 points more. What the later slots compute has more room for improvement than what they remember.
+
+## 6. The brief's four questions
+
+1. **Does StepDecay improve six-slot accuracy against C?** No: −0.7 points [−1.9, 0.4], at the three seeds −1.0, +0.8 and −2.0.
+2. **Does it keep R's early answers and improve the late ones?** Only the second part. After two slots it scores 12.3% against R's 16.7. After six it is 1.0 point above R
+   [−0.2, 2.1] and corrects 486 answers instead of 263. C corrects 553.
+3. **Do First, Direct, Pause or a rule change at fixed weights already give the benefit?** There is no benefit over C to explain. First recovers as much from R as
+   StepDecay does. Changing the rule at fixed weights helps no arm.
+4. **What contradicts the proposed mechanism?** The first carry is not the source of the early answers, a two-slot Coconut catches up with R, and restored later slots do not lift
+   accuracy above C.
+
+## 7. Setting and files
+
+- **Runs.** GPT-2 small, all 385,620 training rows, 30,130 updates per run after a shared warm-up, seeds 17, 29 and 43. Epochs were chosen on validation, and the test set was
+  scored after all 18 runs. The main runs used one RTX 4090 in BF16, the two-slot pairs a Tesla V100S in FP32.
+- **Noise.** Training C and R of seed 17 a second time changes 13 to 14% of their verdicts, about as many as changing the rule.
+- **Rebuild.** `bash scripts/run_step_decay.sh report` writes every table and figure from saved rows. More commands are in the [README](../README.md).
+
+| Path | Content |
 |---|---|
-| Slot | One latent position between question and answer. The model reads a vector there instead of a token |
-| $s_t$, $x_t$, $\Delta_t$ | Raw state before slot $t$; what the slot reads, $x_t=N(s_t)$ with the model's own final normalization $N$; what the layers add to $x_t$ |
-| C, Coconut | $s_{t+1}=x_t+\Delta_t$ |
-| R, Residual Coconut | $s_{t+1}=s_t+\Delta_t$. The only difference from C |
-| M and D | R's carry split in two. M keeps only the length of $s_t$, D only its direction |
-| Carry | The vector the update is added to: $x_t$ in C, $s_t$ in R |
-| Another question's slots | The slots receive the inputs computed for a different question. If accuracy holds, the slots are not being used |
-| EM | Exact match of the numeric answer, in percent. Differences are in percentage points |
-| [a, b] | 95% interval from resampling the questions 10,000 times. It does not cover the luck of a training seed |
-| Loss, in nats | Summed over the text after the slots, per question. Lower is better |
+| `gpt2_step_decay/` | main study: [design and predictions](gpt2_step_decay/DESIGN.md), `test/`, `val/` |
+| `gpt2_step_decay_native2/` | C and R trained with two slots, so far seeds 17 and 29 |
+| `gpt2_state_only/` | C and R with older slots hidden: [design and predictions](gpt2_state_only/DESIGN.md), runs in progress |
+| `<study>/<split>/report.md` | all tables with intervals. Each is also a CSV |
+| `<study>/<split>/predictions.jsonl.gz` | every scored answer with arm, seed, rule, slots and intervention |
 
-## 3. Settings
-
-| | GPT-2 pair | Qwen main study | Recipe pilot |
-|---|---|---|---|
-| Name in the files | `gpt2_main` | `gsm_main` | `stage1_*`, `gpt2_stage1` |
-| Model | GPT-2 small, 124.4M weights | Qwen2.5-0.5B base, 494.0M weights | both |
-| Purpose | C against R where slots matter | Planned main comparison | Find a recipe that makes slots matter |
-| Arms | C, R | C, R, M, D, pause, AGCLR (2.4M extra weights), R with the skip gradient stopped | C |
-| Seeds | 17 | 17, 29, 43 | 17 |
-| Training rows | 385,620 (all) | 32,768 | 131,072 |
-| Starting point | 2 epochs of explicit reasoning, all rows | the same, on the 32,768 rows, per seed | the same, on all rows |
-| Latent stages | all four | all four | first only |
-| Learning rate | 1e-4, constant | 2e-5, cosine to 0 in each stage | both, see 4.3 |
-| Updates per run | 30,130 | 2,560 | 2,048 |
-| Training time per run | 3.6 to 3.7 h, two runs side by side | 0.7 h | 0.8 h, GPT-2 0.1 h |
-| Scored on | validation, 500 | test, 1,319 | validation, 500 |
-
-Same for every run:
-
-- **Curriculum.** Hide 1 reasoning step behind 2 slots, then 2 behind 4, then 3 behind 6, one epoch each. Then hide all steps behind
-  6 slots for two epochs.
-- **Training.** Full fine-tuning (no LoRA), AdamW reset at each stage, 5% learning-rate warm-up, weight decay 0.01, batch 64, gradient
-  clipping 1.0, FP32 weights with BF16 autocast.
-- **Matching.** All arms of a seed start from the same warm-up weights and see the same rows in the same order.
-- **Selection.** Validation EM chose between the two epochs of the last stage. It picked the second one in every run.
-- **Scoring.** Greedy decoding, up to 32 new tokens (256 where a model writes out reasoning), numeric exact match. Unparsable or cut-off
-  answers count as wrong.
-- **Data.** Coconut's augmented GSM8K: 385,620 / 500 / 1,319 rows, none dropped, no validation or test question in the training rows.
-- **GPT-2 only.** Dropout is off, and the position embedding is kept out of the update, otherwise R would accumulate it.
-- **Machine.** One RTX 4090 (48 GB), torch 2.12.1, transformers 4.51.3. 36 runs, 28.4 training hours in total.
-
-An earlier pilot (`gsm_pilot`, Qwen, 4,096 rows, seed 17) gave C 6.8% and R 6.6% on validation. Exact settings of every run are in
-[`tables/settings.csv`](tables/settings.csv).
-
-## 4. Core results
-
-### 4.1 C against R on GPT-2 (validation, seed 17)
-
-| | C | R | R − C |
-|---|---|---|---|
-| **EM, six own slots** | **23.2** | **21.8** | **−1.4 [−4.8, 2.0]** |
-| EM, no slots | 6.6 | 8.4 | |
-| EM, another question's slots | 2.0 | 1.2 | |
-| EM, slot 1's input in all six slots | 10.4 | 12.6 | |
-| EM, slot 2's input repeated in slots 3 to 6 | 7.0 | 18.4 | |
-| Points gained from slots 3 to 6 (six slots minus two) | +13.2 [9.6, 17.0] | +3.2 [0.6, 5.8] | −10.0 [−14.4, −5.8] |
-| Loss with own slots | 3.72 | 3.89 | +0.18 [0.01, 0.35] |
-| Loss added by another question's slots | +3.07 | +2.63 | −0.43 [−0.72, −0.15] |
-
-Only the first row is the planned endpoint. R wins 33 questions and loses 40. The model that writes its reasoning out, from which both
-start, scores 29.8%.
-
-Same weights, run with each of the four rules at test time (EM):
-
-| Trained as | C rule | R rule | M rule | D rule |
-|---|---|---|---|---|
-| C | 23.2 | 11.8 | 6.0 | 24.4 |
-| R | 20.4 | 21.8 | 10.4 | 17.2 |
-
-Switching a trained C model to R's rule halves its accuracy, so R's 21.8% needs weights that were trained with the rule.
-
-### 4.2 Qwen main study (test, three seeds)
-
-| Arm | EM | Seeds 17 / 29 / 43 | Against C | EM without slots |
-|---|---|---|---|---|
-| Explicit reasoning | 45.97 | 46.8 / 45.7 / 45.4 | +30.2 [27.8, 32.7] | |
-| **C** | **15.74** | 15.9 / 15.2 / 16.1 | | 15.85 |
-| **R** | **15.37** | 15.3 / 16.1 / 14.6 | **−0.38 [−1.36, 0.58]** | 15.92 |
-| Pause (one learned vector in every slot) | 15.42 | 15.9 / 15.7 / 14.6 | −0.33 [−1.4, 0.7] | 15.39 |
-| AGCLR (closest published method, adapted) | 15.67 | 16.6 / 15.2 / 15.2 | −0.08 [−1.1, 0.9] | 15.82 |
-| M | 15.90 | 16.2 / 15.7 / 15.8 | +0.15 [−0.8, 1.1] | 15.77 |
-| D | 14.89 | 15.2 / 14.4 / 15.1 | −0.86 [−1.8, 0.1] | 14.78 |
-| R, skip gradient stopped | 16.22 | 16.9 / 16.2 / 15.5 | +0.48 [−0.5, 1.5] | 16.12 |
-
-- No latent arm differs clearly from C. Removing the slots costs no arm more than 0.13 points, and R even scores 0.56 points higher
-  without them [0.13, 0.99].
-- With another question's slots, C scores 15.74 and R 15.49. Only 5.9% and 7.4% of their answers change at all.
-- C and R at the same seed disagree on 9.0 to 10.5% of the questions. Two seeds of C disagree on 10.1 to 12.1%.
-- C and R cost the same: 206 ms per question one at a time and 9.3 to 9.4 ms in batches of 32, against 837 and 54 ms for explicit reasoning
-  (from `gsm_main/test/main.csv`). The GPT-2 pair was not timed.
-
-### 4.3 Recipe pilot: can the slots be made to matter? (validation, C, first stage only)
-
-| Model | Slot input | Learning rate | EM | Loss added by another question's slots |
-|---|---|---|---|---|
-| Qwen | $N(s)$ | 2e-5, cosine | 48.4 | +0.02 [−0.06, 0.10] |
-| Qwen | rescaled to token size | 2e-5, cosine | 48.6 | −0.02 [−0.03, 0.00] |
-| Qwen | $N(s)$ | 1e-4, constant | 25.4 | 0.00 [−0.01, 0.01] |
-| Qwen | rescaled to token size | 1e-4, constant | 28.0 | 0.00 [−0.02, 0.01] |
-| GPT-2 | $N(s)$ | 1e-4, constant | 23.2 | **+1.77 [1.51, 2.04]** |
-
-After this stage the models still write out all but one reasoning step, so these EM values do not compare with 4.1 and 4.2. Before the
-pilot I had set 1 nat as the minimum for calling the slots used.
-
-### 4.4 Check against a published model
-
-A public reproduction of GPT-2 Coconut (`darpanaswal/coconut-gpt2-gsm`) scores 35.4% in our evaluator, 6.4% without slots and 2.6% with
-another question's slots. So the evaluation code can detect slot use, and our 23.2% is well below what that model reaches.
-
-## 5. Analysis
-
-### 5.1 Why the Qwen study cannot test the rule
-
-- **The answers do not depend on what the slots hold.** Swapping the slots costs C 0.00 points [−0.18, 0.18] and R −0.13 [−0.45, 0.18].
-- **It is not a bug in the shared code.** The same code, rows and learning rate produce slot use on GPT-2 but not on Qwen.
-- **C already keeps most of its state on Qwen.** Its update is only 0.45 to 0.28 times the size of what it is added to. On GPT-2 it is
-  11 to 17 times as large. So the two rules differ far less on Qwen to begin with.
-- **Other work points the same way.** The official code on Qwen2.5-0.5B-Instruct gives 28.2%, against 27.3% for a model trained without any
-  reasoning ([Table 8](https://arxiv.org/pdf/2610.06666)).
-
-Why Qwen learns to ignore its slots is still open.
-
-![Loss added by another question's slots during training](figures/slot_use_in_training.png)
-
-Left: on the same rows, GPT-2 comes to rely on its slots within the first stage and Qwen never does. Right: the reliance grows through the
-curriculum in both GPT-2 arms.
-
-### 5.2 What R does differently on GPT-2
-
-![Accuracy by slots used and by slot replaced](figures/slots_gpt2.png)
-
-EM when the answer is requested after fewer slots:
-
-| Questions | Arm | 0 slots | 1 | 2 | 4 | 6 |
-|---|---|---|---|---|---|---|
-| 2 steps (155) | C | 8.4 | 11.6 | 17.4 | 41.3 | 41.3 |
-| | R | 15.5 | 19.4 | 35.5 | 40.0 | 41.3 |
-| 3 steps (140) | C | 7.9 | 8.6 | 6.4 | 14.3 | 23.6 |
-| | R | 6.4 | 7.9 | 12.1 | 15.0 | 15.7 |
-| All (500) | C | 6.6 | 8.0 | 10.0 | 19.8 | 23.2 |
-| | R | 8.4 | 10.8 | 18.6 | 21.0 | 21.8 |
-
-- **C needs two slots per reasoning step, as the curriculum teaches.** Two-step questions peak at four slots, three-step questions at six.
-- **C writes something new in slots 2, 4 and 6.** Another question's input in just one of them costs 7.8, 15.6 and 7.0 points. In slot 1, 3
-  or 5 it costs at most 1 point.
-- **R does two-step questions with two slots, then gains little.** On three-step questions, slots 3 to 6 give C +17.1 points
-  [10.0, 24.3] and R +3.6 [−2.1, 9.3].
-- **This is where R falls behind.** On three-step questions R − C is −7.9 [−14.3, −1.4]. In the other step groups it is between 0.0 and
-  +3.7, and each interval includes zero. I looked at five groups after seeing the data, so treat this as a lead, not a finding.
-
-### 5.3 Likely reason: R reads a running average
-
-![State size, relative update and turn of the input, by slot](figures/state_by_slot.png)
-
-- **From the equations.** $N$ removes overall length. Reading $s_t$ is then the same as reading the average of $s_1$ and all updates so far, and
-  a new update weighs about $1/t$ in it, unless the model learns to write larger ones.
-- **Measured on GPT-2.** R does not write larger ones: update size stays at 21 to 22 while the state grows from 18 to 119. An update is 1.25
-  times the state at slot 1 and 0.22 times at slot 5. It also points mostly along the state (cosine 0.83 at slot 1, 0.96 at slot 5).
-- **Effect on the input.** From one slot to the next, C's input turns by 32 to 38°. R's turns by 31° at first and by 6° between slots 5 and 6.
-- **So C nearly overwrites and R nearly averages.** That would explain why R stores a first partial result well and later ones poorly.
-
-### 5.4 What speaks against this reading
-
-1. **The overall scores do not differ clearly.** Using the late slots less has not been shown to cost accuracy over all questions.
-2. **More movement does not mean more correct answers within R.** Across 256 questions, the turn of the later inputs has a rank correlation of
-   −0.03 with correctness, given the number of steps. It is +0.22 with how much slots 3 to 6 help (turn columns in `questions_gpt2_val.csv`).
-3. **R does read its later slots.** Another question's input in one of slots 3 to 6 costs R 2.4 to 3.8 points, and in all four at once it
-   drops R from 21.6% to 8.0% (`slot_tests.csv`). Their own content mostly repeats slot 2, but it is not ignored.
-4. **Repeating slot 2 is a milder change for R by construction,** because its later inputs already resemble slot 2. Answering after fewer slots
-   does not have this problem, but C was only trained to finish with six. The two tests agree, and neither is clean.
-5. **R may simply need longer.** Its EM rose by 4.4 points [1.2, 7.6] in the last epoch, C's by 0.6 [−2.6, 3.8]. But R's validation loss got worse
-   in that epoch (1.242 to 1.267 per token) while C's improved (1.242 to 1.208), so the evidence is mixed.
-
-## 6. Verdict
-
-- **Efficacy (measured).** No gain from R at six slots on GPT-2: −1.4 points [−4.8, 2.0]. One seed cannot exclude a gain of up to about 2 points or
-  a loss of up to about 5. On Qwen the rule was not tested, because the slots are unused.
-- **Simplest supported mechanism (derived, and consistent with measurements).** R turns the slot input into a running average. The model can
-  still store a first partial result, but later updates barely move the input.
-- **Strongest counterevidence (measured).** R and C do not differ clearly overall, and within R, questions whose inputs move more are not answered better.
-- **Next decisive experiment (not run).** On GPT-2, train two more arms side by side from the same warm-up: a pause control, and R with a fading
-  carry, $s_{t+1}=0.5\,s_t+\Delta_t$. If pause also reaches about 23%, latent steps add nothing measurable at this budget, and
-  the pair must be trained longer before comparing rules. If the fading carry restores the gain from slots 3 to 6, the shrinking update is the cause.
-
-## 7. Limits
-
-- GPT-2 has one training seed. On Qwen, R − C varied between seeds with a standard deviation of 1.2 points.
-- The same 500 validation questions chose the epoch and gave the GPT-2 scores, so both are slightly optimistic.
-- We train 5 latent epochs. The official GPT-2 configuration (`args/gsm_coconut.yaml`) trains 22, of which 13 hide all steps.
-- The comparison of C and R is matched, but the recipe was published for C. R might need a different one.
-- The [Coconut paper](https://arxiv.org/html/2412.06769v4) reports 34.1% for Coconut on the test set. With the same curriculum but no slots it
-  reports 21.6%, and with pause tokens in the slots 24.1%. Our C is at the level of those two. Split and budget differ, so this is
-  context, not a comparison.
-- Everything except the two R − C rows in section 1 is exploratory.
-
-## 8. Not run, and options
-
-From the brief, not run: ProsQA, Qwen2.5-1.5B, training with 12 slots, the arm without slots, a retrained fixed-length carry, SIM-CoT, and the
-Qwen latent stages on all rows. 1.5B and ProsQA are on hold until slots are shown to matter there.
-
-| Option on GPT-2 | What it would settle | GPU time |
-|---|---|---|
-| **Pause control and fading carry, side by side (my suggestion)** | Whether slots pay off at all, and why R's later slots add little | about 3.7 h |
-| Longer last stage for C and R | Whether R catches up | about 0.8 h per extra epoch, both arms |
-| Seeds 29 and 43 for C and R | Whether −1.4 holds | about 4.2 h per seed |
-| Test set, after the seeds | A final number, with an estimated interval of ±1.2 points | minutes |
-
-None of these is approved or started. The fading carry and the longer stage each need a small code change.
-
-## 9. Files
-
-### Tables
-
-All are plain CSV. `study` is the name from section 3, and arms are `coconut` (C), `residual` (R), `magnitude` (M), `direction` (D), `pause`, `agclr`,
-`residual_stopgrad` and `warmup` (explicit reasoning).
-
-| File in `tables/` | One row per | Use it for |
-|---|---|---|
-| `accuracy.csv` | run and test condition | Every EM and answer loss. `condition` is explained in `meaning` |
-| `contrasts.csv` | paired difference | Every difference with interval, per-seed values, wins and losses. `kind` marks the planned endpoint as `primary` |
-| `by_steps.csv` | arm and number of reasoning steps | EM by question difficulty and slots used |
-| `questions_gpt2_val.csv` | validation question | Question, reference steps, answers of CoT, C and R, right or wrong in each slot test |
-| `questions_qwen_test.csv` | test question | The same for Qwen, all arms and seeds |
-| `slot_tests.csv` | replaced slot pattern | Which slots matter, for our pair and the published model. Up to 0.4 points off `accuracy.csv` from different batching |
-| `slot_loss.csv` | arm and measure | What the slots are worth, in nats |
-| `slot_geometry.csv` | arm and slot | Medians and quartiles of state size, update size, turn. Slots 7 to 12 are beyond training (`trained_range` is False) |
-| `slot_use_in_training.csv` | probe during training | When slot use appears |
-| `validation_by_stage.csv` | epoch | Validation loss and EM through the curriculum |
-| `training_log.csv` | 20 updates | Loss and gradient norm |
-| `runs.csv` | trained model | Updates, hours, memory, selected epoch, whether the weights are still on the server |
-| `settings.csv` | setting | Exact settings, one column per study |
-
-### Reports and raw data
-
-- `<study>/<split>/report.md` is the generated report of one study. The Qwen one also has the one-transition and gradient tests.
-- `<study>/<split>/predictions.jsonl.gz` has every prediction with question id and seed.
-- `raw_outputs.tar.gz` (16 MB) has all logs, predictions and diagnostics of the 36 runs, without weights.
-
-To rebuild all tables and figures (about 20 seconds, no GPU):
-
-```bash
-tar xzf results/raw_outputs.tar.gz -C workspace   # only if workspace/runs is empty
-.venv/bin/python results/build_tables.py
-```
-
-### Questions worth checking yourself
-
-1. **Is the three-step gap real?** Filter `questions_gpt2_val.csv` on `gold_steps` = 3 and read the 16 questions only C solves and the 5 only R solves.
-2. **Would R catch up?** Compare loss and EM in `validation_by_stage.csv`, and the `by epoch` rows in `contrasts.csv`. They disagree for R.
-3. **What do R's later slots hold?** In `slot_tests.csv`, compare `hold_t`, `swap_after_t` and `only_t` between C, R and the published model.
-4. **Is Qwen indifferent to its slots on every kind of question?** In `questions_qwen_test.csv`, compare `C s17 correct` with `C no slots s17 correct`.
+**The earlier study** was replaced by this one and stays in git: `git show 965f453:results/SUMMARY.md`. Its GPT-2 pair (one seed, validation) pointed the same way, C 23.2 and R
+21.8%. Its Qwen2.5-0.5B models ignored their slots, so they could not test the rule: R − C was −0.4 points [−1.4, 0.6].

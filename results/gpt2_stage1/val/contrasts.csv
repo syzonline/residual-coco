@@ -1,4 +1,0 @@
-contrast,seeds,difference_pp,ci_low,ci_high,seed_sd,per_seed,wins,losses
-C weights: intact − replay x1,1,3.8,-0.2,7.6,,+3.8,58,39
-C weights: intact − other question's inputs,1,14.8,10.8,18.8,,+14.8,91,17
-C weights: intact − no slots,1,-0.4,-4.2,3.4,,-0.4,46,48

@@ -5,7 +5,8 @@
     python analyze_step_decay.py --config configs/gpt2_state_only.yaml
 
 Writes results/<config>/<split>/: report.md, every table as CSV, predictions.jsonl.gz, horizons.png and, on validation,
-late_slots.png. Runs that are not finished are listed as pending and never enter a paired comparison.
+late_slots.png. The main study also gets results/root_cause.png. Runs that are not finished are listed as pending and never
+enter a paired comparison.
 """
 
 import argparse
@@ -39,8 +40,10 @@ def difference(runs, terms, keep=slice(None)):
     if em is None:
         return None
     nll = contrast(runs, terms, "nll", keep)
+    half = 4.30 * em["seed_sd"] / 3 ** 0.5 if em["seeds"] == 3 else None  # Student's t. Two seeds would say nothing about their spread
     return {"seeds": em["seeds"], "EM, pp": em["difference_pp"], "95% CI": span(em["ci_low"], em["ci_high"]), "per seed": em["per_seed"],
-            "seed SD": em["seed_sd"], "only first right": em["wins"], "only second right": em["losses"],
+            "seed SD": em["seed_sd"], "95% CI over seeds": None if half is None else span(em["difference_pp"] - half, em["difference_pp"] + half),
+            "only first right": em["wins"], "only second right": em["losses"],
             "answer NLL": nll["difference_pp"], "NLL 95% CI": span(nll["ci_low"], nll["ci_high"], 2)}
 
 
@@ -109,12 +112,12 @@ def late_rows(runs, K):
 
 
 def gap_rows(runs, K):
-    """Two arms after the same number of slots, and how much more one of them gains from the slots after the second."""
+    """Two arms after the same number of slots, and how much more one of them gains from the slots that follow."""
     out = []
     for a, b in dict.fromkeys([tuple(runs.cfg["primary"]), *SECONDARY, (C, "pause"), (DECAY, "pause"), (R, "pause")]):
         if {a, b} <= set(runs.cfg["arms"]):
             terms = {f"at {k} slots": [(1, a, f"K{k}"), (-1, b, f"K{k}")] for k in (2, 4, K)}
-            terms["gain after slot 2"] = terms[f"at {K} slots"] + [(-w, arm, cond) for w, arm, cond in terms["at 2 slots"]]
+            terms |= {f"gain after slot {k}": terms[f"at {K} slots"] + [(-w, arm, cond) for w, arm, cond in terms[f"at {k} slots"]] for k in (2, 4)}
             found = {label: difference(runs, part) for label, part in terms.items()}
             out.append({"difference": f"{SHORT[a]} − {SHORT[b]}"}
                        | {label: f"{d['EM, pp']:+.2f} {d['95% CI']}" if d else "pending" for label, d in found.items()})
@@ -288,27 +291,32 @@ def stage_rows(cfg):
     return sorted(out, key=lambda r: -r["after stage"])
 
 
-def loss_rows(cfg):
-    """Validation loss after the last epoch of every stage, one value per seed."""
+def epoch_rows(cfg):
+    """Validation loss after every epoch, and accuracy after those that hide every step. One value per seed."""
     out = []
     for arm in cfg["arms"]:
-        logs = [run_dir(cfg, arm, s) / "log.jsonl" for s in cfg["seeds"]]
-        ends = [{r["stage"]: r["val_loss"] for r in read_rows(f) if "val_loss" in r} for f in logs if f.exists()]
-        out.append({"arm": SHORT[arm]} | {f"stage {n}": " / ".join(f"{e[n]:.4f}" for e in ends if n in e) for n in range(1, len(arm_stages(cfg, arm)) + 1)})
+        done = [e for s in cfg["seeds"] for stage in read_json(run_dir(cfg, arm, s) / "progress.json") or [] for e in stage["epoch_results"]]
+        row = {"arm": SHORT[arm]}
+        for key, label, form in (("val_loss", "loss", "{:.3f}"), ("em", "EM %", "{:.1%}")):
+            for (stage, epoch), rows in sorted(group([e for e in done if key in e], "stage", "epoch").items()):
+                row[f"{label} {stage}.{epoch}"] = " / ".join(form.format(e[key]).rstrip("%") for e in rows)
+        out.append(row)
     return out
 
 
 def step_rows(runs, steps):
-    """Exploratory: EM and the primary difference by the number of reference steps."""
-    out, (a, b) = [], runs.cfg["primary"]
+    """Exploratory: EM by the number of reference steps, with the primary difference and R − C."""
+    out = []
     for label, low, high in STEPS:
         keep = (steps >= low) & (steps <= high)
         row = {"reference steps": label, "questions": int(keep.sum())}
         for arm in runs.cfg["arms"]:
             seeds = runs.seeds((arm, "core"))
             row[SHORT[arm]] = float(100 * runs.values(arm, "core", seeds)[keep].mean()) if seeds else None
-        found = difference(runs, [(1, a, "core"), (-1, b, "core")], keep)
-        out.append(row | ({f"{SHORT[a]} − {SHORT[b]}, pp": found["EM, pp"], "95% CI": found["95% CI"]} if found else {}))
+        for a, b in dict.fromkeys([tuple(runs.cfg["primary"]), (R, C)]):
+            found = difference(runs, [(1, a, "core"), (-1, b, "core")], keep)
+            row[f"{SHORT[a]} − {SHORT[b]}, pp"] = found and f"{found['EM, pp']:+.2f} {found['95% CI']}"
+        out.append(row)
     return out
 
 
@@ -338,24 +346,22 @@ def archive_rows(runs):
 
     Data order and settings are the same, so the changed verdicts show what training a second time does on its own.
     """
-    with open(ROOT / "results" / "tables" / "accuracy.csv") as f:
-        rows = {(r["arm"], r["condition"]): float(r["em_pct"]) for r in csv.DictReader(f)
-                if r["study"] == "gpt2_main" and r["split"] == "val"}
     names = {"K2": "EM at 2 slots", "K4": "EM at 4 slots", "core": "EM at 6 slots", "hold_2": "EM with x2 held"}
     out, old = [], Runs(load_config(ROOT / "configs" / "gpt2_main.yaml"), runs.split)
     for arm in (C, R):
-        out.append({"arm": SHORT[arm], "trained": "before this study"} | {label: rows[arm, cond] for cond, label in names.items()})
-        if all((arm, 17, cond) in runs.rows for cond in names):
-            out.append({"arm": SHORT[arm], "trained": "in this study"} | {label: 100 * float(runs.values(arm, c, [17]).mean()) for c, label in names.items()})
-            if (arm, 17, "core") in old.rows:
-                changed = old.values(arm, "core", [17]) != runs.values(arm, "core", [17])
-                out[-1]["verdicts that changed at 6 slots"] = f"{int(changed.sum())} of {len(changed)}"
+        if all((arm, 17, cond) in part.rows for part in (old, runs) for cond in names):
+            for label, part in (("before this study", old), ("in this study", runs)):
+                out.append({"arm": SHORT[arm], "trained": label}
+                           | {name: 100 * float(part.values(arm, cond, [17]).mean()) for cond, name in names.items()})
+            changed = old.values(arm, "core", [17]) != runs.values(arm, "core", [17])
+            out[-1]["verdicts that changed at 6 slots"] = f"{int(changed.sum())} of {len(changed)}"
     return out
 
 
 def native_rows(runs):
     """Two slots trained natively against six-slot models of the same seeds stopped after two."""
-    out, six = [], Runs(load_config(ROOT / "configs" / "gpt2_step_decay.yaml"), runs.split)
+    out, matched = [], {"seeds": runs.seeds((C, "core"), (R, "core"))}
+    six = Runs(load_config(ROOT / "configs" / "gpt2_step_decay.yaml") | matched, runs.split)
     for name, source, cond in (("trained with 2 slots", runs, "core"), ("trained with 6 slots, stopped after 2", six, "K2"),
                                ("trained with 6 slots, all used", six, "core")):
         found = difference(source, [(1, R, cond), (-1, C, cond)])
@@ -399,7 +405,7 @@ def write_predictions(path, runs, steps, K):
                     write(arm, row["seed"], arm, K, f"alpha_{row['at']}={row['alpha']:g}, later slots recomputed", row)
 
 
-def new_axes(n, size, **kwargs):
+def new_axes(n, size, rows=1, **kwargs):
     import matplotlib
 
     matplotlib.use("Agg")
@@ -407,12 +413,12 @@ def new_axes(n, size, **kwargs):
 
     plt.rcParams.update({"font.size": 9, "text.color": INK, "axes.labelcolor": MUTED, "xtick.color": MUTED, "ytick.color": MUTED,
                          "axes.edgecolor": GRID, "axes.titlesize": 9.5, "axes.titlelocation": "left"})
-    fig, axes = plt.subplots(1, n, figsize=size, constrained_layout=True, squeeze=False, **kwargs)
-    for ax in axes[0]:
+    fig, axes = plt.subplots(rows, n // rows, figsize=size, constrained_layout=True, squeeze=False, **kwargs)
+    for ax in axes.flat:
         ax.grid(axis="y", color=GRID, linewidth=0.8)
         ax.set_axisbelow(True)
         ax.spines[["top", "right", "left"]].set_visible(False)
-    return fig, axes[0]
+    return fig, axes.flatten()
 
 
 LINE = dict(linewidth=2, markersize=6, markeredgecolor="white", markeredgewidth=0.8)
@@ -472,6 +478,40 @@ def late_figure(runs, K, path):
     fig.savefig(path, dpi=180)
 
 
+def cause_figure(folder, path):
+    """The account given in results/SUMMARY.md, in four panels. Drawn from the tables of both splits, so it needs no saved runs."""
+    def rows(split, name, arm):
+        with open(folder / split / f"{name}.csv") as f:
+            return [r for r in csv.DictReader(f) if r["arm"] == SHORT[arm]]
+
+    fig, axes = new_axes(4, (10.4, 7.2), rows=2)
+    for number, (arm, name) in enumerate({C: "Coconut (C)", DECAY: "StepDecay", R: "Residual Coconut (R)"}.items()):
+        def spans(ax, points):
+            """(position, value, interval) with the arms side by side."""
+            x, y, ends = zip(*((at + 0.16 * (number - 1), value, sorted(ends)) for at, value, ends in points))
+            ax.vlines(x, *zip(*ends), color=STYLE[arm]["color"], linewidth=1.6, alpha=0.7)
+            ax.plot(x, y, **STYLE[arm], **LINE | {"linewidth": 0})
+
+        used, em = (0, 1, 2, 4, 6), rows("test", "horizons", arm)[0]
+        axes[0].plot(used, [float(em[f"K={k}"]) for k in used], label=name, **STYLE[arm], **LINE)
+        axes[1].plot(range(2, 7), [float(r["read_turn_deg"]) for r in rows("val", "mechanism", arm)], **STYLE[arm], **LINE)
+        spans(axes[2], [(int(r["condition"][5:]), float(r["EM, pp"]), json.loads(r["95% CI"]))
+                        for r in rows("test", "replaced_slots", arm) if r["condition"].startswith("swap_")])
+        cuts = {r["removed"]: r for r in rows("val", "routes", arm)}
+        spans(axes[3], [(at, -float(cuts[cut]["EM change, pp"]), [-v for v in json.loads(cuts[cut]["EM 95% CI"])])
+                        for at, cut in enumerate((CUTS["own", "slots"], CUTS["none", "intact"])) if cut in cuts])
+    axes[0].set(title="a  Exact match by slots used (test, %)", xlabel="slots used before answering", ylim=(0, None))
+    axes[1].set(title="b  Turn of a slot's input against the slot before (validation, degrees)", xlabel="slot", xticks=range(2, 7), ylim=(0, None))
+    axes[2].set(title="c  Points lost when one slot gets another question's input (test)", xlabel="slot")
+    axes[3].set(title="d  Points lost when a link between slots is removed (validation)", xlim=(-0.6, 1.6), xticks=(0, 1),
+                xticklabels=("attention from later\nto older slots", "the carry\n(C has none)"))
+    for ax, start in ((axes[0], 4), (axes[1], 4.5)):
+        ax.axvspan(start, 6.3, color=GRID, alpha=0.45, lw=0)
+        ax.annotate("slots 5 and 6", (start, 0), xytext=(4, 5), textcoords="offset points", fontsize=8, color=MUTED)
+    fig.legend(*axes[0].get_legend_handles_labels(), loc="outside upper left", ncols=3, frameon=False, fontsize=10)
+    fig.savefig(path, dpi=180)
+
+
 def write_report(cfg, split):
     runs, K, hidden = Runs(cfg, split), trained_budget(cfg, C), cfg["visible_slots"] == "newest"
     if not any(arm != "warmup" for arm, *_ in runs.rows):
@@ -496,7 +536,8 @@ def write_report(cfg, split):
         "as wrong. Answer NLL is summed over the answer text of a question." + chosen)
     add("comparisons", "Paired differences", comparison_rows(runs), ("The first row is the primary endpoint of the study. " if split == "test" else
         "Validation only: the primary endpoint is the first row on the test set. ") + "Question means over the matched seeds, 10,000 resamples of "
-        "source questions. The interval is conditional on these trained models, and the seed SD shows their spread. An interval that covers zero does not show equality.")
+        "source questions. The first interval is conditional on these trained models. The one over seeds covers the luck of a training run instead "
+        "(Student's t on three per-seed differences). An interval that covers zero does not show equality.")
     if hidden:
         add("visibility", "Older slots hidden or visible", visibility_rows(runs), "Same seeds, rows, updates, GPU and precision. If the carry matters as a "
             "memory, R − C must be higher when it is the only one.")
@@ -530,15 +571,16 @@ def write_report(cfg, split):
         if not hidden:
             add("stage_slots", "Slot dependence during the curriculum (nats per question)", stage_rows(cfg),
                 "Loss of the text that the stage still writes out.")
-        add("stage_losses", "Validation loss after each stage (nats per token)", loss_rows(cfg), "One value per seed. In a stage with two slots R, First and "
-            "StepDecay are the same function, so their spread there shows how much a second training run changes on its own.")
+        add("epochs", "Validation after each epoch", epoch_rows(cfg), "One value per seed, the loss in nats per token. 4.2 is the second epoch of stage 4, "
+            "which hides every step. In a stage with two slots R, First and StepDecay are the same function, so their spread there shows how much a "
+            "second training run changes on its own.")
     add("reference_steps", "By number of reference steps (exploratory)", step_rows(runs, np.array([steps[i] for i in sorted(steps)])),
         "The number of written steps is not a measure of the reasoning a question needs.")
     if cfg["name"] == "gpt2_step_decay_native2":
         add("two_slots", "Two slots: trained that way, or a longer model stopped early", native_rows(runs))
     add("cost", "Training and inference cost", cost_rows(cfg, split), "Training hours are wall time. `0,0,0,0` means that four runs shared the GPU, so "
         "compare hours only between equal settings and on the same GPU. Inference was timed with nothing else running.")
-    if split == "val" and cfg["name"] == "gpt2_step_decay" and (ROOT / "results" / "tables" / "accuracy.csv").exists():
+    if split == "val" and cfg["name"] == "gpt2_step_decay":
         add("archive", "Seed 17 trained twice, for context", archive_rows(runs), "The earlier pair is kept apart from this study. Data order and "
             "settings are the same, so the changed verdicts show what training a second time does on its own. The intervals above do not include that.")
     if any(runs.seeds((arm, "K0")) for arm in STEP_ARMS):
@@ -558,8 +600,11 @@ def main():
     parser.add_argument("--config", required=True)
     parser.add_argument("--split", nargs="+", default=["val", "test"], choices=["val", "test"])
     args = parser.parse_args()
+    cfg = load_config(args.config)
     for split in args.split:
-        write_report(load_config(args.config), split)
+        write_report(cfg, split)
+    if cfg["name"] == "gpt2_step_decay" and all((RESULTS / cfg["name"] / part).exists() for part in ("test/replaced_slots.csv", "val/routes.csv")):
+        cause_figure(RESULTS / cfg["name"], RESULTS / "root_cause.png")
 
 
 if __name__ == "__main__":
