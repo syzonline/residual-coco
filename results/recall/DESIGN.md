@@ -108,6 +108,10 @@ What this changes in the reading: the arms no longer have to discover binding. T
 Direct and Question only of the same seed. The other optional edit runs are left out. If time is left after that, C, R and Direct run on Short SQuAD with two distractor sentences, seed 17.
 Queued before any test score was opened.
 
+**10. The first part of the separate warm-ups at seeds 29 and 43. Added after item 8 had ended, before any test score was opened.** At seed 17, C never left the first stage of its own
+warm-up, two records with two possible keys, in 6,000 updates. R left it before update 550. To see whether that is chance, both warm-ups are repeated at the other two seeds. C is stopped
+after 2,000 updates, R once it knows all keys. No main training follows, so these runs have no scores.
+
 ### What the start can do before any transition is trained
 
 The start was trained with one slot, where all rules are the same model. These are its scores with more slots, on validation, target question only, mean over N=2, 4, 8, 16, in percent:
