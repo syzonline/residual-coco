@@ -79,8 +79,8 @@ def summary(group, scores, scale=100):
     return {"mean": float(per_seed.mean()), "low": float(low), "high": float(high), "per_seed": per_seed}
 
 
-def cell(found, signed=False):
-    return "–" if found is None else f"{found['mean']:{'+' if signed else ''}.1f} [{found['low']:.1f}, {found['high']:.1f}]"
+def cell(found, signed=False, digits=1):
+    return "–" if found is None else f"{found['mean']:{'+' if signed else ''}.{digits}f} [{found['low']:.{digits}f}, {found['high']:.{digits}f}]"
 
 
 def difference(group, a, b, scale=100):
@@ -253,7 +253,7 @@ def static_contrasts(study):
             get = lambda arm, K, **kw: study.scores(access, arm, seeds, K, **kw)
             for K in study.cfg["budgets"]:
                 out.append(name | {"K": str(K)} | renamed(difference(study.main, get(a, K), get(b, K)))
-                           | {"answer NLL": cell(summary(study.main, get(a, K, kind="nll") - get(b, K, kind="nll"), 1), True)})
+                           | {"answer NLL": cell(summary(study.main, get(a, K, kind="nll") - get(b, K, kind="nll"), 1), True, 2)})
             if "identity" not in (a, b) and min(study.cfg["budgets"]) == 1 < K0:
                 out.append(name | {"K": f"change from 1 to {K0}"} | renamed(difference(study.main, get(a, K0) - get(a, 1), get(b, K0) - get(b, 1))))
     return out
@@ -776,7 +776,7 @@ def report(study, tables, figure):
     out.mkdir(parents=True, exist_ok=True)
     tables = tables | {"costs": cost_rows(study), "runs": study.run_table()}
     for name, rows in tables.items():
-        write_csv(out / f"{name}.csv", rows)
+        write_csv(out / f"{name}.csv", [{k: round(v, 4) if isinstance(v, float) else v for k, v in r.items()} for r in rows])
     write_predictions(study, out / "predictions.csv.gz")
     figure(study, tables, out / "figure.png")
     words = {"loads": ", ".join(map(str, cfg.get("primary_loads", []))), "K": cfg["primary_budget"], "step": cfg.get("primary_step")}

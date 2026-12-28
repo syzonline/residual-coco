@@ -161,19 +161,19 @@ def test_edit_report(small, reports):  # noqa: F811
     rewrite(runs.folder(cfg, "state", "coconut", 17), answers(third, new))
     read = reports("edits")
     rates = only(read("by_step_and_load"), arm="R", N="mean", **{"event before slot": "3"})
-    assert [round(float(rates[k]) * 7 / 100, 6) for k in ("keep", "update", "stale", "joint")] == [5, 5, 1, 4]
+    assert [round(float(rates[k]) * 7 / 100, 4) for k in ("keep", "update", "stale", "joint")] == [5, 5, 1, 4]
     errors = only(read("errors"), arm="R")
-    counts = {k: round(float(v) * 7 / 100, 6) for k, v in errors.items() if k not in ("access", "arm")}
+    counts = {k: round(float(v) * 7 / 100, 4) for k, v in errors.items() if k not in ("access", "arm")}
     assert counts == {"kept fact: right": 5, "kept fact: new value of the event": 1, "kept fact: other value of the document": 1, "kept fact: anything else": 0,
                       "edited fact: right": 5, "edited fact: old value": 1, "edited fact: value of another key": 0, "edited fact: anything else": 1}
     joint = only(read("contrasts"), difference="R − C", rate="joint")
-    assert float(joint["points"]) == pytest.approx(400 / 7) and joint["documents where first is better"] == "4"
-    assert float(only(read("contrasts"), difference="R − C", rate="update")["points"]) == pytest.approx(-200 / 7)
+    assert float(joint["points"]) == pytest.approx(400 / 7, abs=1e-4) and joint["documents where first is better"] == "4"
+    assert float(only(read("contrasts"), difference="R − C", rate="update")["points"]) == pytest.approx(-200 / 7, abs=1e-4)
     forced = {(r["arm"], r["carry"]): r for r in read("forced")}
     assert set(forced) == {(arm, k) for arm in ("C", "R") for k in ("as trained", "0 at the event", "1 at the event", "1 at the four other steps")}
-    assert [round(float(forced["R", "1 at the four other steps"][k]) * 7 / 100, 6) for k in ("keep", "stale")] == [7, 7]
+    assert [round(float(forced["R", "1 at the four other steps"][k]) * 7 / 100, 4) for k in ("keep", "stale")] == [7, 7]
     event = only(read("shared_updates"), arm="R", **{"mean update used": "at the event only"})
-    assert [round(float(event[k]) * 7 / 100, 6) for k in ("keep", "update", "stale", "joint")] == [5, 0, 7, 0] and len(read("shared_updates")) == 2 * 3
+    assert [round(float(event[k]) * 7 / 100, 4) for k in ("keep", "update", "stale", "joint")] == [5, 0, 7, 0] and len(read("shared_updates")) == 2 * 3
 
 
 def test_text_report(small, reports, tmp_path):  # noqa: F811
@@ -194,12 +194,12 @@ def test_text_report(small, reports, tmp_path):  # noqa: F811
     read = reports("short_squad", "test")
     scores = {r["arm"]: r for r in read("scores")}
     assert float(scores["R"]["EM at K=6"]) == 50 and scores["Direct"]["EM at K=6"] == "100.0" and scores["Direct"]["EM at K=1"] == ""
-    assert float(scores["R"]["EM, answers of 1-3 tokens"]) == pytest.approx(200 / 3) and float(scores["R"]["EM, longer answers"]) == pytest.approx(100 / 3)
+    assert [float(scores["R"][k]) for k in ("EM, answers of 1-3 tokens", "EM, longer answers")] == pytest.approx([200 / 3, 100 / 3], abs=1e-4)
     assert (scores["C"]["EM, run with the rule of R"], scores["R"]["EM, run with the rule of R"], scores["R"]["EM with the memory of another document"]) == ("100.0", "", "0.0")
     found = only(read("contrasts"), access="state", difference="R − C", score="EM", K="6")
-    assert float(found["points"]) == pytest.approx(100 / 3) and (found["questions where first is better"], found["questions"]) == ("2", "6")
+    assert float(found["points"]) == pytest.approx(100 / 3, abs=1e-4) and (found["questions where first is better"], found["questions"]) == ("2", "6")
     several = only(read("several_questions"), arm="R")
-    assert (several["documents"], several["questions"]) == ("3", "6") and float(several["all questions of a document right"]) == pytest.approx(100 / 3)
+    assert (several["documents"], several["questions"]) == ("3", "6") and float(several["all questions of a document right"]) == pytest.approx(100 / 3, abs=1e-4)
     pairs = only(read("pairs"), arm="R")
     assert pairs["both right"].startswith("50.0") and pairs["original answer under edited evidence"].startswith("50.0")
     assert float(only(read("pair_contrasts"), difference="R − C", rate="both right")["points"]) == 0
