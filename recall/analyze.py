@@ -623,13 +623,18 @@ def edit_figure(study, tables, path):
     order = [a for a in ("state", "slot_kv", "full") if any(study.seeds(c) for c in study.cells if c[0] == a)]
     fig, axes = new_axes(len(order), (4.3 * len(order), 4.4), sharex=True, sharey=True)
     for ax, access in zip(axes, order):
+        points, above = [], []
         for a, arm in study.cells:
             if a == access and study.seeds((a, arm)):
-                rates = {k: summary(study.main, v) for k, v in study.rates(study.predictions(a, arm, study.seeds((a, arm)), "worlds", "target", t0)).items()}
-                x, y = rates["keep"], rates["update"]
-                ax.errorbar(x["mean"], y["mean"], xerr=[[x["mean"] - x["low"]], [x["high"] - x["mean"]]], yerr=[[y["mean"] - y["low"]], [y["high"] - y["mean"]]],
-                            color=look[arm]["color"], marker=look[arm]["marker"], markersize=8, linewidth=1.2)
-                ax.annotate(f"{rates['joint']['mean']:.0f}", (x["mean"], y["mean"]), xytext=(0, 8), textcoords="offset points", ha="center", fontsize=8.5)
+                rates = study.rates(study.predictions(a, arm, study.seeds((a, arm)), "worlds", "target", t0))
+                points.append((arm, *(summary(study.main, rates[k]) for k in ("keep", "update", "joint"))))
+        for arm, x, y, joint in sorted(points, key=lambda p: p[1]["mean"]):
+            at = x["mean"], y["mean"]
+            ax.errorbar(*at, xerr=[[at[0] - x["low"]], [x["high"] - at[0]]], yerr=[[at[1] - y["low"]], [y["high"] - at[1]]],
+                        color=look[arm]["color"], marker=look[arm]["marker"], markersize=8, linewidth=1.2)
+            up = not any(abs(at[0] - a) < 7 and abs(at[1] - b) < 7 for a, b in above)  # the number goes below the point if there is one above close by
+            ax.annotate(f"{joint['mean']:.0f}", at, xytext=(0, 8 if up else -8), textcoords="offset points", ha="center", va="bottom" if up else "top", fontsize=8.5)
+            above += [at] if up else []
         ax.set(title=f"{access} (number: both facts right, %)", xlabel="Untouched fact still right, %", xlim=(-4, 106), ylim=(-4, 110))
     axes[0].set_ylabel("Edited fact answered with the new value, %")
     finish(fig, axes, look, [arm for arm in look if any(arm == b and study.seeds((a, b)) for a, b in study.cells)], path)
