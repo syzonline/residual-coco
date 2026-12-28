@@ -134,6 +134,7 @@ def test_edit_report(small, reports):  # noqa: F811
         def change(arrays):
             arrays["worlds.pred"][:, 0, 1] = np.stack([kept, edited], 1)
             arrays["shared_event.pred"] = np.stack([kept, b], 1)  # without an update of its own the memory still holds the old value
+            arrays["carry_rest.pred"] = np.stack([a, b], 1)
         return change
 
     mixed_a, mixed_b = a.copy(), new.copy()  # seven documents: 4 both right, then a mix-up, a stale value, and nonsense
@@ -150,8 +151,9 @@ def test_edit_report(small, reports):  # noqa: F811
     joint = only(read("contrasts"), difference="R − C", rate="joint")
     assert float(joint["points"]) == pytest.approx(400 / 7) and joint["documents where first is better"] == "4"
     assert float(only(read("contrasts"), difference="R − C", rate="update")["points"]) == pytest.approx(-200 / 7)
-    forced = {(r["arm"], r["coefficient at the event"]): r for r in read("forced")}
-    assert set(forced) == {(arm, k) for arm in ("C", "R") for k in ("as trained", "forced to 0", "forced to 1")}
+    forced = {(r["arm"], r["carry"]): r for r in read("forced")}
+    assert set(forced) == {(arm, k) for arm in ("C", "R") for k in ("as trained", "0 at the event", "1 at the event", "1 at the four other steps")}
+    assert [round(float(forced["R", "1 at the four other steps"][k]) * 7 / 100, 6) for k in ("keep", "stale")] == [7, 7]
     event = only(read("shared_updates"), arm="R", **{"mean update used": "at the event only"})
     assert [round(float(event[k]) * 7 / 100, 6) for k in ("keep", "update", "stale", "joint")] == [5, 0, 7, 0] and len(read("shared_updates")) == 2 * 3
 

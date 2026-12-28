@@ -150,9 +150,11 @@ def edit_arrays(model, tok, method, cfg, split):
         out["motion"] = motion(trace, len(rows), method.rule)
         for alpha in (0, 1):  # the same state before the event, one other coefficient, and everything after it recomputed
             store(f"alpha{alpha}", target, (), alphas={step: alpha})
+        rest = [t for t in range(1, budget[0]) if t != step]
+        store("carry_rest", target, (), alphas=dict.fromkeys(rest, 1))
         if method.access == "state":  # updates that know nothing about the single document: at the event only, or everywhere else
             store("shared_event", target, (), shared=(step,))
-            store("shared_rest", target, (), shared=[t for t in range(1, budget[0]) if t != step])
+            store("shared_rest", target, (), shared=rest)
     return out
 
 

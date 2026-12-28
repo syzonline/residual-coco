@@ -404,8 +404,9 @@ def edit_tables(study):
             row["joint with the memory of another document"] = mean(foreign["joint"])
         out["controls"].append(row)
         if arm in CARRY_ARMS:
-            for label, pred in [("as trained", main)] + [(f"forced to {v}", study.predictions(access, arm, seeds, f"alpha{v}")) for v in (0, 1)]:
-                out["forced"].append(name | {"coefficient at the event": label, "seeds": len(seeds)} | {k: mean(v) for k, v in study.rates(pred).items()})
+            for label, which in (("as trained", None), ("0 at the event", "alpha0"), ("1 at the event", "alpha1"), ("1 at the four other steps", "carry_rest")):
+                pred = main if which is None else study.predictions(access, arm, seeds, which)
+                out["forced"].append(name | {"carry": label, "seeds": len(seeds)} | {k: mean(v) for k, v in study.rates(pred).items()})
         if all("shared_event.pred" in study.data[access, arm, s] for s in seeds):
             for label, pred in (("nowhere, as trained", main), ("at the four steps without an event", study.predictions(access, arm, seeds, "shared_rest")),
                                 ("at the event only", study.predictions(access, arm, seeds, "shared_event"))):
@@ -733,7 +734,8 @@ NOTES = {  # table: (heading, how to read it)
     "by_step_and_load": ("Every load and event time", "CSV only."),
     "errors": ("What the wrong answers are", "Percent of all answers."),
     "controls": ("Control worlds", "Worlds of the same length. The question never says whether its key was edited."),
-    "forced": ("One coefficient changed at the event", "Same weights and same state before the event. The carry of this one transition is forced to 0 (as C) or 1 (as R), and everything after it is recomputed."),
+    "forced": ("The carry changed at test time", "Same weights. The coefficient is forced to 0 (as C) or 1 (as R) at the event alone, where the state before it stays the same, or to 1 at all "
+               "steps without an event. Everything after a changed transition is recomputed."),
     "scores": ("Scores by arm", "Exact match after SQuAD normalization, best over the references. K is the number of slots before the question. `Run with the rule "
                "of` keeps the trained weights and changes only the carry at test time."),
     "pairs": ("The same question under original and edited evidence, K={K}", ""),

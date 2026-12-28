@@ -459,6 +459,8 @@ def test_edit_runs_and_the_forced_coefficient(small, access, arm):
         close = {a: np.allclose(got[f"{a}.nll"], target, atol=1e-4) for a in ("alpha0", "alpha1")}
         assert close == {"alpha0": same == "alpha0", "alpha1": same == "alpha1"}
     assert ("shared_event.pred" in got) == ("shared_rest.pred" in got) == (access == "state" and arm in CARRY_ARMS)
+    if arm in CARRY_ARMS:  # a carry of one at the quiet steps changes every rule but R
+        assert np.allclose(got["carry_rest.nll"], target, atol=1e-4) == (arm == "residual")
     if arm == "identity":  # it cannot take in an event
         assert np.allclose(got["worlds.nll"][:, 0, :, 0], got["no_event.nll"][:, None, 0], atol=1e-5)
     # Passes: the document, then five transitions with the event inside one of them, or six slots and the event in the growing cache.
