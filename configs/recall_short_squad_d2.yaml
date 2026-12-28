@@ -1,0 +1,8 @@
+# As recall_short_squad, with two distractor sentences of the same article.
+inherit: recall.yaml
+task: short_squad_d2
+extrapolated: []
+micro_batch: 32
+arms:
+  state: [coconut, residual, residual_step_decay, identity]     # identity is RMT with one memory vector
+  full: [direct, question_only]

@@ -4,7 +4,8 @@
 
 Predictions are the most likely token of the whole vocabulary, never restricted to the values of a document. The synthetic tasks
 are saved as arrays in runs/.../eval/<split>.npz, in the order of the evaluation file: `<name>.pred` and `<name>.nll`, missing
-queries as -1 and nan. Natural text is saved as one JSON line per question and budget.
+queries as -1 and nan. Natural text is saved in eval/<split>.jsonl, one line per question with a list over slot budgets. Its test
+split also writes eval/pairs.jsonl, the same question under original and edited evidence.
 """
 
 import argparse
@@ -16,9 +17,11 @@ import torch
 import torch.nn.functional as F
 
 from checkpoints import DEVICE, autocast
+from config import write_rows
 from recall.data import EVENT_STEPS, WORLDS, collate, edit_episode, edit_train_episode, load_pools, load_rows, static_episode, static_train_episode
 from recall.model import ACCESS, CARRY_ARMS, map_cache
 from recall.runs import budgets_of, folder, load, load_trained
+from recall.text import ANSWER_LIMIT, VARIANTS, by_document, exact, f1, text_episode
 
 
 # ----------------------------------------------------------------------------------------------- one-token answers
@@ -137,13 +140,84 @@ def edit_arrays(model, tok, method, cfg, split):
 ARRAYS = {"static": static_arrays, "edits": edit_arrays}
 
 
+# --------------------------------------------------------------------------------------------------- natural text
+
+
+def text_batches(episodes, cfg):
+    """Episode indices, similar document lengths together. The limit is on the KV columns that all readers of a batch hold."""
+    order, out, rows = sorted(range(len(episodes)), key=lambda i: (len(episodes[i].document), i)), [[]], 0
+    for i in order:
+        rows += len(episodes[i].queries)
+        if out[-1] and (rows > 2 * cfg["eval_batch"] or rows * len(episodes[i].document) > cfg["eval_columns"]):
+            out.append([])
+            rows = len(episodes[i].queries)
+        out[-1].append(i)
+    if len(out) > 1 and len(out[-1]) == 1:  # a swapped memory needs a second document
+        out[-2] += out.pop()
+    return out
+
+
+@torch.no_grad()
+def answer(model, tok, method, rows, cfg, budgets, change=None):
+    """Greedy answers of all questions. Each document is written once and its questions branch from that memory.
+
+    Returns one dict per row with lists over budgets: text, em, f1, finished, and the summed NLL of the first reference with its EOS.
+    """
+    groups, markers, out = by_document(rows), model.backbone.marker_ids.tolist(), {}
+    episodes = [text_episode(tok, g) for g in groups]
+    for chosen in text_batches(episodes, cfg):
+        batch, asked = (collate([episodes[i] for i in chosen], markers, tok.pad_token_id, DEVICE, answers=a) for a in (True, False))
+        questions = [r for i in chosen for r in groups[i]]
+        found = [{"text": [], "em": [], "f1": [], "finished": [], "nll": []} for _ in questions]
+        with autocast(cfg):
+            memories = model.write(method, **batch["write"], budgets=tuple(budgets))
+            for K in budgets:
+                memory = (change(memories[K]) if change else memories[K]).take(batch["owner"])
+                nll, row = model.answer_nll(memory, batch)
+                total = torch.zeros(len(questions), device=DEVICE).index_add(0, row, nll).tolist()
+                ids = model.generate(memory, asked["suffix"], asked["suffix_mask"], ANSWER_LIMIT, tok.eos_token_id, tok.pad_token_id).tolist()
+                for q, result, got, loss in zip(questions, found, ids, total):
+                    finished = tok.eos_token_id in got
+                    text = tok.decode(got[: got.index(tok.eos_token_id)] if finished else got).strip()
+                    for key, value in (("text", text), ("em", exact(text, q["answers"])), ("f1", round(f1(text, q["answers"]), 4)),
+                                       ("finished", finished), ("nll", round(loss, 4))):
+                        result[key].append(value)
+        out |= {q["id"]: result for q, result in zip(questions, found)}
+    return [out[r["id"]] for r in rows]
+
+
+def text_rows(model, tok, method, cfg, split):
+    """Predictions for every question of a split, with the memory of another document as a control."""
+    rows, budgets, keep = load_rows(cfg["task"], split), budgets_of(cfg, method), ("id", "article", "paragraph", "place", "answer_tokens")
+    kinds = {"": answer(model, tok, method, rows, cfg, budgets)}
+    if method.arm not in ("direct", "question_only"):
+        kinds["swapped_"] = answer(model, tok, method, rows, cfg, [cfg["primary_budget"]], change=neighbour_memory)
+    if method.access == "full" and method.slots:
+        kinds["slots_only_"] = answer(model, tok, method, rows, cfg, budgets, change=slots_only)
+    return [{k: r[k] for k in keep} | {"budgets": budgets} | {name + k: v for name, found in kinds.items() for k, v in found[i].items()}
+            for i, r in enumerate(rows)]
+
+
+def pair_rows(model, tok, method, cfg):
+    """The same question under original and edited evidence, each scored against its own answer and against the other one."""
+    rows, budgets, out = load_rows(cfg["task"], "pairs"), budgets_of(cfg, method), []
+    worlds = {w: answer(model, tok, method, [r | r[w] | {"answers": [r[w]["answer"]]} for r in rows], cfg, budgets) for w in ("original", "edited")}
+    for i, r in enumerate(rows):
+        old = [exact(text, [r["original"]["answer"]]) for text in worlds["edited"][i]["text"]]
+        out.append({"id": r["id"], "article": r["article"], "entity_type": r["entity_type"], "budgets": budgets, "old_under_edit": old}
+                   | {w: {k: found[i][k] for k in ("text", "em", "f1")} | {"answer": r[w]["answer"]} for w, found in worlds.items()})
+    return out
+
+
 # ------------------------------------------------------------------------------------------------------ validation
 
 
 def training_episodes(cfg, tok):
-    build = {"static": static_train_episode, "edits": edit_train_episode}[cfg["task"]]
-    pools = load_pools()
-    return [build(pools, r) for r in load_rows(cfg["task"], "train", cfg.get("train_subset"))]
+    rows = load_rows(cfg["task"], "train", cfg.get("train_subset"))
+    if cfg["task"] in VARIANTS:
+        return [text_episode(tok, [r]) for r in rows]
+    build, pools = {"static": static_train_episode, "edits": edit_train_episode}[cfg["task"]], load_pools()
+    return [build(pools, r) for r in rows]
 
 
 def macro(correct, loads, chosen):
@@ -152,7 +226,14 @@ def macro(correct, loads, chosen):
 
 
 def validate(model, tok, method, cfg):
-    """The score that selects the epoch: uncued recall, or joint success after the edit, at the primary budget. Macro over loads."""
+    """The score that selects the epoch, at the primary budget: exact match on text, otherwise the mean over loads of uncued recall
+    or of joint success after an edit."""
+    if cfg["task"] in VARIANTS:
+        rows = load_rows(cfg["task"], "val")
+        found = answer(model, tok, method, rows, cfg, [cfg["primary_budget"]])
+        tokens = sum(r["answer_tokens"] + 1 for r in rows)  # with EOS
+        return {"score": float(np.mean([f["em"][0] for f in found])), "nll": sum(f["nll"][0] for f in found) / tokens,
+                "f1": float(np.mean([f["f1"][0] for f in found]))}
     pools, rows = load_pools(), load_rows(cfg["task"], "val")
     loads, budgets = np.array([r["load"] for r in rows]), budgets_of(cfg, method)
     if cfg["task"] == "static":
@@ -178,11 +259,18 @@ def main():
     parser.add_argument("--split", required=True, choices=["val", "test"])
     args = parser.parse_args()
     cfg = load(args.config)
-    out = folder(cfg, args.access, args.arm, args.seed) / "eval" / f"{args.split}.npz"
+    natural = cfg["task"] in VARIANTS
+    out = folder(cfg, args.access, args.arm, args.seed) / "eval" / f"{args.split}.{'jsonl' if natural else 'npz'}"
     if out.exists():
         print(f"{out} exists")
         return
     model, tok, method = load_trained(cfg, args.access, args.arm, args.seed)
+    if natural:
+        if args.split == "test":
+            write_rows(out.with_name("pairs.jsonl"), pair_rows(model, tok, method, cfg))
+        write_rows(out, text_rows(model, tok, method, cfg, args.split))
+        print(json.dumps({"written": str(out)}))
+        return
     arrays = ARRAYS[cfg["task"]](model, tok, method, cfg, args.split)
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp.npz")

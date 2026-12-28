@@ -13,7 +13,7 @@ from torch.testing import assert_close
 from transformers import GPT2Config, GPT2LMHeadModel
 
 from backbone import GPT2Backbone
-from recall import data, evaluate, runs, train
+from recall import data, evaluate, runs, text, train
 from recall.data import Episode, Query, collate, edit_episode, static_episode
 from recall.model import ACCESS, CARRY_ARMS, Method, RecallModel, map_cache
 from rollout import LatentReasoner
@@ -455,3 +455,90 @@ def test_transplanted_first_state_reproduces_the_donor(recall):
         read = lambda memory: recall.backbone.lm_head(recall.read(memory.take(original["owner"]), original["suffix"], original["suffix_mask"])[0][:, 2])
         assert torch.equal(read(moved), read(recall.write(method, **twin["write"], budgets=(6,))[6]))
         assert not torch.allclose(read(moved), read(recall.write(method, **original["write"], budgets=(6,))[6]))
+
+
+# --------------------------------------------------------------------------------------------------- natural text
+
+
+def test_squad_scoring_and_sentences():
+    assert text.normalize("The  U.S. (a Country)!") == "us country"
+    assert text.exact("The Eiffel-Tower.", ["a tower", "eiffeltower"]) == 1 and text.exact("Paris, France", ["Paris"]) == 0
+    assert text.f1("in Paris France", ["Paris"]) == pytest.approx(0.5) and text.f1("Rome", ["Paris", "rome "]) == 1 and text.f1("", ["x"]) == 0
+    passage = 'Dr. J. K. Smith (d. 1153) left the U.S. in 1860.[2] "It was cold." He said so! In 1870 he came back.'
+    parts = [passage[a:b] for a, b in text.sentences(passage)]
+    assert parts == ["Dr. J. K. Smith (d. 1153) left the U.S. in 1860.[2]", '"It was cold."', "He said so!", "In 1870 he came back."]
+    assert text.sentences("") == [] and text.sentences(" One.") != []
+
+
+def squad_article(title, n):
+    """Paragraphs in which the answer word also occurs before the annotated span."""
+    paragraphs = []
+    for i in range(n):
+        context = f"Red {title}{i} stood in the north for years. The colour of {title}{i} was red for years. Nobody in {title}{i} ever knew the reason why."
+        start = context.index("red for")
+        qas = [{"id": f"{title}{i}", "question": f"What colour was {title}{i}?", "answers": [{"text": "red", "answer_start": start}]},
+               {"id": f"{title}{i}x", "question": "What spans two?", "answers": [{"text": "years. The", "answer_start": context.index("years. The")}]}]
+        paragraphs.append({"context": context, "qas": qas})
+    return {"title": title, "paragraphs": paragraphs}
+
+
+class Letters:
+    """One token per character, enough to follow the text through the adapters."""
+
+    pad_token_id = eos_token_id = 0
+
+    def __call__(self, string):
+        return {"input_ids": [min(ord(c), 255) for c in string]}
+
+    def decode(self, ids):
+        return "".join(map(chr, ids))
+
+
+def test_text_adapters_keep_articles_apart_and_evidence_right(tmp_path):
+    path = tmp_path / "squad.json"
+    path.write_text(json.dumps({"data": [squad_article(t, 6) for t in ("Alo", "Bem", "Cid", "Dov", "Eri", "Fug", "Gat", "Hul", "Ist", "Jup")]}))
+    questions = text.read_squad(path)
+    group = text.article_groups(q["article"] for q in questions)
+    assert Counter(group.values()) == {"train": 8, "val": 1, "pairs": 1}
+    mine = [q for q in questions if group[q["article"]] == "train"]
+    rows, dropped = text.rows_of("short_squad", mine, "train", Letters(), 0)
+    assert dropped == {"answer crosses a sentence boundary": 48} and len(rows) == 48
+    assert all(r["document"].startswith("The colour of") for r in rows)  # the annotated sentence, not the first match of "red"
+    rows, _ = text.rows_of("short_squad_d2", mine, "train", Letters(), 0)
+    assert Counter(r["place"] for r in rows) == {0: 16, 1: 16, 2: 16}
+    for r in rows:
+        parts = [r["document"][a:b] for a, b in text.sentences(r["document"])]
+        assert len(parts) == 3 and parts[r["place"]] == f"The colour of {r['id']} was red for years."
+        assert not any(text.contains(p, r["answers"]) for i, p in enumerate(parts) if i != r["place"])
+
+    # Pairs only come from their own articles, and only if the swapped entity is the whole answer.
+    side = [q for q in questions if group[q["article"]] == "pairs"]
+    swap = lambda q, old="red", new="teal", **more: {
+        "id": q["id"], "question": q["question"], "original_context": q["context"], "modified_context": q["context"].replace(old, new),
+        "original_answer": "red", "faithful_answer": new, "original_entity": old, "replacement_entity": new, "entity_type": "X"} | more
+    swaps = [swap(mine[0]), swap(side[0]), swap(side[2], old="was red", new="was teal"), swap(side[4], modified_context="Something else."),
+             swap(side[6], original_context="Something else.")]
+    pairs, dropped = text.pair_rows("short_squad", side, swaps, Letters())
+    assert [p["id"] for p in pairs] == [side[0]["id"]] and not {p["article"] for p in pairs} & {r["article"] for r in rows}
+    assert pairs[0]["original"] == {"document": f"The colour of {side[0]['id']} was red for years.", "answer": "red"}
+    assert pairs[0]["edited"] == {"document": f"The colour of {side[0]['id']} was teal for years.", "answer": "teal"}
+    assert dropped == {"answer is more than the replaced entity": 1, "edited text is not a plain replacement": 1, "does not match its SQuAD question": 1}
+
+
+def test_text_is_written_once_and_answered_from_the_query(recall):
+    """Several questions about one document get the answers that they get alone, and no gold token is an input at generation."""
+    class Few(Letters):  # letters folded into the tiny vocabulary
+        pad_token_id, eos_token_id = PAD, 1
+        __call__ = lambda self, string: {"input_ids": [ord(c) % 57 + 2 for c in string]}
+
+    tok, cfg = Few(), {"eval_batch": 4, "eval_columns": 500, "precision": "fp32"}
+    make = lambda i, doc, q, a: {"id": i, "article": "A", "split": "val", "document": doc, "question": q, "answer": a, "answers": [a]}
+    rows = [make("1", "One two.", "who", "xy"), make("2", "A much longer text.", "what is", "z"), make("3", "One two.", "whose", "uvw")]
+    for access, arm in (("state", "residual"), ("full", "coconut"), ("slot_kv", "gist"), ("full", "direct")):
+        method, budgets = Method(arm, access), [2, 6]
+        together = evaluate.answer(recall, tok, method, rows, cfg, budgets)
+        alone = [evaluate.answer(recall, tok, method, [r], cfg, budgets)[0] for r in rows]
+        assert [t["text"] for t in together] == [a["text"] for a in alone]
+        assert np.allclose([t["nll"] for t in together], [a["nll"] for a in alone], atol=2e-3)
+        other = evaluate.answer(recall, tok, method, [r | {"answer": "q", "answers": ["q"]} for r in rows], cfg, budgets)
+        assert [t["text"] for t in together] == [o["text"] for o in other]

@@ -79,6 +79,7 @@ def main():
         order, draws, began = epoch_order(len(episodes), seed, 0, epoch), budget_draws(n_batches, cfg["budgets"], seed, epoch), time.time()
         for b, K in enumerate(draws):
             chunk = [episodes[i] for i in order[b * cfg["batch_size"] : (b + 1) * cfg["batch_size"]]]
+            chunk.sort(key=lambda e: len(e.document))  # micro-batches of similar length need less padding
             weight, batch_loss = answer_weight(chunk), 0.0
             for m in range(0, len(chunk), cfg["micro_batch"]):
                 batch = collate(chunk[m : m + cfg["micro_batch"]], markers, tok.pad_token_id, DEVICE)

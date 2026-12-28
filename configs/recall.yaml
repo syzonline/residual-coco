@@ -18,6 +18,7 @@ budgets: [1, 2, 4, 6]        # slots: one per training batch in a balanced shuff
 extrapolated: [12]           # evaluation only, never trained
 primary_budget: 6
 eval_batch: 128
+eval_columns: 40000          # natural text: KV columns that the readers of one evaluation batch may hold together
 
 slot_input: norm             # slots receive N(s) as is
 visible_slots: all           # switch of the GSM8K code. Access is set per run here, see recall/model.py
