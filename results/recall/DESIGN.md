@@ -104,9 +104,9 @@ What this changes in the reading: the arms no longer have to discover binding. T
 
 **8. C and R with their own warm-up. Added after the freeze, before any test score was opened.** The table below shows that the shared start suits R better than C, and a longer run of C still begins there. `recall_static_own` removes this difference: each of the two goes through the whole warm-up with its own rule, with 1, 2, 4 or 6 slots per batch from the first update, and then through the same main training. The curriculum still advances by the loss, so each one moves at its own pace, with the same number of updates. Seed 17 only. If the gap between C and R closes here, it belongs to the shared start and not to the rule. No other run or score changes.
 
-**9. Edits with the document still readable: C and R at seed 43 only.** The config lists C, R and StepDecay under `full` and `slot_kv` as optional runs for seed 17. The second server
-has time left, and it trains seed 43 of the edit task. So C and R run there under `full`, next to Direct of the same seed. The other optional edit runs are left out. Queued before any
-test score was opened. If time is left after that, C, R and Direct run on Short SQuAD with two distractor sentences, seed 17.
+**9. Edits with the document still readable: C and R only, seed 17.** The config lists C, R and StepDecay under `full` and `slot_kv` as optional runs. C and R run under `full`, next to
+Direct and Question only of the same seed. The other optional edit runs are left out. If time is left after that, C, R and Direct run on Short SQuAD with two distractor sentences, seed 17.
+Queued before any test score was opened.
 
 ### What the start can do before any transition is trained
 
