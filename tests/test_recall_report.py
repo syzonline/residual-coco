@@ -1,0 +1,178 @@
+"""Reports of the restricted-recall study: hand-scored cases, and one full cycle from training to report.md on tiny data."""
+
+import csv
+import shutil
+import sys
+
+import numpy as np
+import pytest
+
+from config import write_rows
+from recall import analyze, data, evaluate, runs, train
+from test_checks import gpt2  # noqa: F401, a fixture
+from test_recall import small  # noqa: F401, a fixture
+
+
+@pytest.fixture
+def reports(monkeypatch, tmp_path):
+    """analyze reads its configs from tmp_path and writes to tmp_path/results. Returns a reader of one table."""
+    (tmp_path / "configs").symlink_to(tmp_path)
+    monkeypatch.setattr(analyze, "ROOT", tmp_path)
+    monkeypatch.setattr(runs, "RESULTS", tmp_path / "results")
+    monkeypatch.setattr(analyze, "DRAWS", 200)
+    analyze.resampled.cache_clear()
+
+    def build(name, split="val"):
+        monkeypatch.setattr(sys, "argv", ["analyze", "--study", name, "--split", split])
+        analyze.main()
+        folder = tmp_path / "results" / "recall" / name / split
+        assert (folder / "report.md").exists() and (folder / "figure.png").stat().st_size > 10000 and (folder / "predictions.csv.gz").exists()
+        return lambda table: list(csv.DictReader((folder / f"{table}.csv").open()))
+
+    yield build
+    analyze.resampled.cache_clear()
+
+
+def arms(path, text):
+    path.write_text(path.read_text().replace("  state: [residual]\n", text).replace("seeds: [17]", "seeds: [17, 29]"))
+    return path
+
+
+def rewrite(folder, change):
+    arrays = dict(np.load(folder / "eval" / "val.npz"))
+    change(arrays)
+    np.savez_compressed(folder / "eval" / "val.npz", **arrays)
+
+
+def only(rows, **wanted):
+    found = [r for r in rows if all(r[k] == v for k, v in wanted.items())]
+    assert len(found) == 1, (wanted, len(found))
+    return found[0]
+
+
+def test_means_weigh_loads_equally_and_pairs_stay_together():
+    loads = np.array([2] * 2 + [4] * 4)
+    group = analyze.Loads(loads, [2, 4])
+    first, second = np.array([[1, 1], [1, 0], [1, 1], [0, 0], [0, 0], [0, 0]], float), np.zeros((6, 2))
+    found = analyze.difference(group, first, second)
+    assert found["difference"] == pytest.approx(100 * ((1 + 0.25) / 2 + (0.5 + 0.25) / 2) / 2)
+    assert found["per seed"] == "+62.5 / +37.5" and found["seed SD"] == pytest.approx(np.std([62.5, 37.5], ddof=1))
+    assert (found["documents where first is better"], found["second is better"], found["documents"]) == (3, 0, 6)
+    assert found["low"] < found["difference"] < found["high"]
+    same = analyze.difference(group, first, first)
+    assert same["difference"] == same["low"] == same["high"] == 0
+
+    articles = analyze.Articles(["a", "a", "a", "b"])  # questions weigh the same, and an article is drawn as a whole
+    score = np.array([[1.0], [1], [1], [0]])
+    found = analyze.summary(articles, score)
+    assert found["mean"] == 75 and (found["low"], found["high"]) == (0, 100)
+
+
+def test_static_report(small, reports):  # noqa: F811
+    run, config = small
+    path = arms(config("static", "static"), "  state: [coconut, residual, identity]\n  full: [direct, coconut]\n")
+    for access, arm in (("state", "coconut"), ("state", "residual"), ("state", "identity"), ("full", "direct"), ("full", "coconut")):
+        run(train, path, access, arm)
+        run(evaluate, path, access, arm, "--split", "val")
+    rows, cfg = data.load_rows("static", "val"), runs.load(path)
+    gold = np.array([[r["values"][i] for i in r["queries"]] + [-2] * (4 - len(r["queries"])) for r in rows])
+    loads = np.array([r["load"] for r in rows])
+
+    def perfect(arrays):
+        arrays["uncued.pred"] = np.repeat(np.where(gold == -2, -1, gold)[..., None], 5, 2)
+
+    def one_slot_only(arrays):  # right with one slot, and afterwards only for the first of the four facts of a long document
+        perfect(arrays)
+        arrays["uncued.pred"][loads == 4, 1:, 1:] = 0
+
+    folders = {arm: runs.folder(cfg, "state", arm, 17) for arm in ("coconut", "residual")}
+    rewrite(folders["residual"], perfect)
+    rewrite(folders["coconut"], one_slot_only)
+    for access, arm in (("state", "coconut"), ("state", "residual")):
+        shutil.copytree(runs.folder(cfg, access, arm, 17), runs.folder(cfg, access, arm, 29))
+
+    read = reports("static")
+    recall = {(r["access"], r["arm"]): r for r in read("recall")}
+    assert [recall["state", "C"][f"K={K}"] for K in (1, 2, 4, 6)] == ["100.0", "62.5", "62.5", "62.5"] and recall["state", "R"]["K=6"] == "100.0"
+    assert recall["state", "C"]["seeds"] == "2" and recall["full", "Direct"]["seeds"] == "1" and recall["full", "Direct"]["K=1"] == ""
+    six = only(read("contrasts"), access="state", difference="R − C", K="6")
+    assert six["recall, points"] == "37.5" and six["per seed"] == "+37.5 / +37.5" and six["documents where first is better"] == "7" and six["documents"] == "14"
+    change = only(read("contrasts"), access="state", difference="R − C", K="change from 1 to 6")
+    assert change["recall, points"] == "37.5"
+    four = only(read("by_load"), access="state", arm="C", N="4", K="6")
+    assert four["recall"] == "25.0" and float(four["other value of the document"]) + float(four["not in the document"]) == pytest.approx(75)
+    assert {r["access"] for r in read("readout")} == {"full"} and {r["run with the rule of"] for r in read("other_rules")} == {"C", "R", "StepDecay", "First"}
+    states = {(r["access"], r["arm"], r["seed"]): r["status"] for r in read("runs")}
+    assert states["state", "R", "29"] == "done" and ("state", "Identity", "29") not in states  # only the core arms are planned at every seed
+
+
+def test_edit_report(small, reports):  # noqa: F811
+    run, config = small
+    path = arms(config("edits", "edits", "[6]", "[]", "[4]"), "  state: [coconut, residual]\n")
+    for arm in ("coconut", "residual"):
+        run(train, path, "state", arm)
+        run(evaluate, path, "state", arm, "--split", "val")
+    rows, cfg = data.load_rows("edits", "val"), runs.load(path)
+    a, b, new = (np.array([r["values"][r["a"]] for r in rows]), np.array([r["values"][r["b"]] for r in rows]), np.array([r["new"] for r in rows]))
+    third = np.array([next(v for i, v in enumerate(r["values"]) if i not in (r["a"], r["b"])) for r in rows])
+
+    def answers(kept, edited):  # to "what is A" and "what is B" in the target world with the event before slot 3
+        def change(arrays):
+            arrays["worlds.pred"][:, 0, 1] = np.stack([kept, edited], 1)
+        return change
+
+    mixed_a, mixed_b = a.copy(), new.copy()  # seven documents: 4 both right, then a mix-up, a stale value, and nonsense
+    mixed_a[4], mixed_b[5], mixed_a[6], mixed_b[6] = new[4], b[5], third[6], 0
+    rewrite(runs.folder(cfg, "state", "residual", 17), answers(mixed_a, mixed_b))
+    rewrite(runs.folder(cfg, "state", "coconut", 17), answers(third, new))
+    read = reports("edits")
+    rates = only(read("by_step_and_load"), arm="R", N="mean", **{"event before slot": "3"})
+    assert [round(float(rates[k]) * 7 / 100, 6) for k in ("keep", "update", "stale", "joint")] == [5, 5, 1, 4]
+    errors = only(read("errors"), arm="R")
+    counts = {k: round(float(v) * 7 / 100, 6) for k, v in errors.items() if k not in ("access", "arm")}
+    assert counts == {"kept fact: right": 5, "kept fact: new value of the event": 1, "kept fact: other value of the document": 1, "kept fact: anything else": 0,
+                      "edited fact: right": 5, "edited fact: old value": 1, "edited fact: value of another key": 0, "edited fact: anything else": 1}
+    joint = only(read("contrasts"), difference="R − C", rate="joint")
+    assert float(joint["points"]) == pytest.approx(400 / 7) and joint["documents where first is better"] == "4"
+    assert float(only(read("contrasts"), difference="R − C", rate="update")["points"]) == pytest.approx(-200 / 7)
+    forced = {(r["arm"], r["coefficient at the event"]): r for r in read("forced")}
+    assert set(forced) == {(arm, k) for arm in ("C", "R") for k in ("as trained", "forced to 0", "forced to 1")}
+
+
+def test_text_report(small, reports, tmp_path):  # noqa: F811
+    _, config = small
+    path = arms(config("short_squad", "short_squad"), "  state: [coconut, residual]\n  full: [direct]\n")
+    rows = [{"id": str(i), "article": "ab"[i > 3], "document": f"d{i // 2}", "question": "q", "answer": f"a{i}", "answers": [f"a{i}"], "answer_tokens": 2 + 3 * (i % 2),
+             "paragraph": 0, "place": 0} for i in range(6)]
+    write_rows(tmp_path / "records" / "short_squad" / "test.jsonl", rows)
+    right = {"coconut": [1, 0, 0, 0, 0, 0], "residual": [1, 1, 1, 0, 0, 0], "direct": [1] * 6}
+    for (access, arm), slots in {("state", "coconut"): [1, 2, 4, 6], ("state", "residual"): [1, 2, 4, 6], ("full", "direct"): [6]}.items():
+        out = runs.folder(runs.load(path), access, arm, 17) / "eval"
+        more = {} if arm == "direct" else {"swapped_em": [0], "swapped_f1": [0.0]}
+        scored = lambda v: {"budgets": slots, "text": ["x"] * len(slots), "em": [v] * len(slots), "f1": [v / 2] * len(slots), "nll": [1.0] * len(slots)}
+        write_rows(out / "test.jsonl", [{k: r[k] for k in ("id", "article", "answer_tokens")} | scored(v) | more for r, v in zip(rows, right[arm])])
+        if access == "state":
+            write_rows(out / "pairs.jsonl", [{"id": str(i), "article": "cd"[i], "budgets": slots, "old_under_edit": [i] * 4,
+                                              "original": {"em": [1] * 4}, "edited": {"em": [1 - i] * 4}} for i in range(2)])
+    read = reports("short_squad", "test")
+    scores = {r["arm"]: r for r in read("scores")}
+    assert float(scores["R"]["EM at K=6"]) == 50 and scores["Direct"]["EM at K=6"] == "100.0" and scores["Direct"]["EM at K=1"] == ""
+    assert float(scores["R"]["EM, answers of 1-3 tokens"]) == pytest.approx(200 / 3) and float(scores["R"]["EM, longer answers"]) == pytest.approx(100 / 3)
+    found = only(read("contrasts"), access="state", difference="R − C", score="EM", K="6")
+    assert float(found["points"]) == pytest.approx(100 / 3) and (found["questions where first is better"], found["questions"]) == ("2", "6")
+    several = only(read("several_questions"), arm="R")
+    assert (several["documents"], several["questions"]) == ("3", "6") and float(several["all questions of a document right"]) == pytest.approx(100 / 3)
+    pairs = only(read("pairs"), arm="R")
+    assert pairs["both right"].startswith("50.0") and pairs["original answer under edited evidence"].startswith("50.0")
+    assert float(only(read("pair_contrasts"), difference="R − C", rate="both right")["points"]) == 0
+
+
+def test_a_study_without_runs_writes_nothing(small, monkeypatch, tmp_path, capsys):  # noqa: F811
+    _, config = small
+    config("static", "static")
+    (tmp_path / "configs").symlink_to(tmp_path)
+    monkeypatch.setattr(analyze, "ROOT", tmp_path)
+    monkeypatch.setattr(runs, "RESULTS", tmp_path / "results")
+    monkeypatch.setattr(sys, "argv", ["analyze", "--study", "static"])
+    analyze.main()
+    assert "no predictions yet" in capsys.readouterr().out and not (tmp_path / "results").exists()

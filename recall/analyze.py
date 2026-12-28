@@ -280,9 +280,9 @@ def content_row(study, access, arm, seeds, name, K):
 
 
 def place_rows(study, access, arm, seeds, name, K):
-    """Recall by the place of the asked record. Long documents only."""
+    """Recall by the place of the asked record, for documents of four or more."""
     out = []
-    for n in (8, 16, 32):
+    for n in (n for n in np.unique(study.loads).tolist() if n >= 4):
         rows = np.flatnonzero(study.loads == n)
         third = np.minimum(study.position[rows] * 3 // n, 2)
         right = np.mean([study.data[access, arm, s]["uncued.pred"][rows][..., b] == study.gold[rows] for s in seeds

@@ -340,7 +340,7 @@ def small(monkeypatch, tmp_path):
     monkeypatch.setattr(data, "HELD_OUT", {"val": 7, "test": 8})
     monkeypatch.setattr(data, "FOLDER", tmp_path / "records")
     monkeypatch.setattr(runs, "RUNS", tmp_path / "runs")
-    monkeypatch.setattr(runs, "describe", lambda cfg, model: {"config": cfg})
+    monkeypatch.setattr(runs, "describe", lambda cfg, model: {"config": cfg, "device": "cpu", "commit": "0123456789"})
 
     def fresh(cfg, arm, seed):
         torch.manual_seed(0)
