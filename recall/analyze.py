@@ -23,7 +23,7 @@ from recall.data import EVENT_STEPS, WORLDS, load_rows
 from recall.model import CARRY_ARMS
 from recall.runs import cells, folder, load, report_dir, start_folder
 
-STUDIES = ("static", "static_k2", "static_k6", "static_pretrained", "edits", "short_squad", "short_squad_d2", "squad_paragraph")
+STUDIES = ("static", "static_k2", "static_k6", "static_long", "static_pretrained", "edits", "short_squad", "short_squad_d2", "squad_paragraph")
 C, R, DECAY, FIRST = "coconut", "residual", "residual_step_decay", "residual_first"
 SHORT = {C: "C", R: "R", DECAY: "StepDecay", FIRST: "First", "identity": "Identity", "direct": "Direct", "question_only": "Question only",
          "pause": "Pause", "gist": "Gist", "rmt": "RMT"}
@@ -628,7 +628,7 @@ def text_figure(study, tables, path):
 # --------------------------------------------------------------------------------------------------------- report
 
 TITLES = {"static": "Delayed key-value recall", "static_k2": "Delayed key-value recall, trained with two slots only",
-          "static_k6": "Delayed key-value recall, trained with six slots only",
+          "static_k6": "Delayed key-value recall, trained with six slots only", "static_long": "Delayed key-value recall, nine epochs",
           "static_pretrained": "Delayed key-value recall without the shared start (pilot)", "edits": "One fact edited, another one kept", "short_squad": "Short SQuAD",
           "short_squad_d2": "Short SQuAD with two distractor sentences", "squad_paragraph": "SQuAD paragraphs"}
 NOTES = {  # table: (heading, how to read it)

@@ -1,0 +1,6 @@
+# Does C only need more time to learn how to pass its state on? Three times the training of recall_static, seed 17.
+inherit: recall_static.yaml
+epochs: 9
+arms:
+  state: [coconut, residual]
+core: {}

@@ -4,7 +4,7 @@
 #   GPUS=0 SEEDS="17" bash scripts/run_recall.sh pilot               # one-vector recall without the shared start, validation only
 #   GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh start         # the shared warm-up of the synthetic tasks, one run per seed
 #   GPUS=0 SEEDS="17" bash scripts/run_recall.sh access              # every arm of delayed recall under every access rule
-#   GPUS=0 SEEDS="17" bash scripts/run_recall.sh fixed               # delayed recall trained with two or with six slots only
+#   GPUS=0 SEEDS="17" bash scripts/run_recall.sh fixed               # C and R on delayed recall: two or six slots only, or nine epochs
 #   GPUS=0 SEEDS="17" bash scripts/run_recall.sh edits               # every arm of the timed-edit task
 #   bash scripts/run_recall.sh prepare-text                          # SQuAD and the counterfactual pairs
 #   GPUS=0 SEEDS="17" bash scripts/run_recall.sh text                # the three SQuAD variants
@@ -55,7 +55,7 @@ case ${1:-} in
   pilot) for seed in $SEEDS; do cells static_pretrained arms | train_cells static_pretrained "$seed"; done | python scripts/pool.py ;;
   start) for seed in $SEEDS; do echo "python -m recall.warmup --config configs/recall_static.yaml --seed $seed"; done | python scripts/pool.py ;;
   access) for seed in $SEEDS; do cells static arms | train_cells static "$seed"; done | python scripts/pool.py ;;
-  fixed) for seed in $SEEDS; do for study in static_k2 static_k6; do cells $study arms | train_cells $study "$seed"; done; done | python scripts/pool.py ;;
+  fixed) for seed in $SEEDS; do for study in static_k2 static_k6 static_long; do cells $study arms | train_cells $study "$seed"; done; done | python scripts/pool.py ;;
   edits) for seed in $SEEDS; do cells edits arms | train_cells edits "$seed"; done | python scripts/pool.py ;;
   text) for seed in $SEEDS; do for study in short_squad short_squad_d2 squad_paragraph; do
           cells $study arms | train_cells $study "$seed"; done; done | python scripts/pool.py ;;
