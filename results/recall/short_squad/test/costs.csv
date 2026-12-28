@@ -1,0 +1,9 @@
+access,arm,seed,document_tokens,query_tokens,memory_elements,memory_bytes,write_passes,read_passes,write_ms,read_ms,read_ms_per_query_of_four,dtype,documents,device,precision
+state,C,17,31.0,18.0,768.0,3072.0,6.0,1.0,40.9165,7.3025,1.8432,float32,25,Tesla V100S-PCIE-32GB,fp32
+state,R,17,31.0,18.0,768.0,3072.0,6.0,1.0,41.6519,7.4065,1.8614,float32,25,Tesla V100S-PCIE-32GB,fp32
+state,StepDecay,17,31.0,18.0,768.0,3072.0,6.0,1.0,40.0841,7.0722,1.8008,float32,25,Tesla V100S-PCIE-32GB,fp32
+state,Identity,17,31.0,18.0,768.0,3072.0,1.0,1.0,7.1585,7.1879,1.8363,float32,25,Tesla V100S-PCIE-32GB,fp32
+full,Direct,17,31.0,18.0,571392.0,2285568.0,1.0,1.0,6.8904,7.9606,2.0947,float32,25,Tesla V100S-PCIE-32GB,fp32
+full,Question only,17,31.0,18.0,0.0,0.0,0.0,1.0,0.0447,6.9005,1.7308,,25,Tesla V100S-PCIE-32GB,fp32
+full,C,17,31.0,18.0,681984.0,2727936.0,7.0,1.0,50.7256,8.451,2.2029,float32,25,Tesla V100S-PCIE-32GB,fp32
+full,R,17,31.0,18.0,681984.0,2727936.0,7.0,1.0,48.7415,8.0188,2.086,float32,25,Tesla V100S-PCIE-32GB,fp32

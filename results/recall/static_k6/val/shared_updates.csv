@@ -1,0 +1,4 @@
+access,arm,seeds,"as trained, K=6","mean updates, K=6","mean updates − as trained, K=6"
+state,C,1,59.5,0.3,"-59.2 [-60.9, -57.4]"
+state,R,1,76.55,68.4,"-8.1 [-9.7, -6.6]"
+state,StepDecay,1,68.95,0.35,"-68.6 [-70.3, -66.8]"

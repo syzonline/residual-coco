@@ -1,0 +1,4 @@
+access,arm,seeds,K=6,"K=12, not trained",95% CI at K=6,per seed at K=6,answer NLL,answer is a value of the document
+state,C,1,60.6125,38.0687,"[60.2, 61.0]",60.6,1.5691,88.9688
+state,R,1,76.3,53.2281,"[75.9, 76.7]",76.3,0.8057,97.3375
+state,StepDecay,1,68.7687,21.0406,"[68.4, 69.2]",68.8,1.1671,93.0938

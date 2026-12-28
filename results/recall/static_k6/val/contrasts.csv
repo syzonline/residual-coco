@@ -1,0 +1,4 @@
+access,difference,K,seeds,"recall, points",95% CI,low,high,per seed,seed SD,documents where first is better,second is better,documents,answer NLL
+state,R − C,6,1,16.75,"[15.7, 17.8]",15.7,17.7875,+16.8,,959,114,2000,"-0.79 [-0.82, -0.75]"
+state,StepDecay − C,6,1,7.7125,"[6.7, 8.7]",6.7,8.7375,+7.7,,687,262,2000,"-0.39 [-0.42, -0.36]"
+state,StepDecay − R,6,1,-9.0375,"[-10.0, -8.0]",-10.025,-8.025,-9.0,,245,729,2000,"+0.39 [0.36, 0.42]"

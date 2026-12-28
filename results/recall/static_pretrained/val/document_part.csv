@@ -1,0 +1,4 @@
+access,arm,seeds,"cosine with slot 1, at slots 2 to 6","size of the update, after slots 1 to 5"
+state,C,1,0.76 / 0.74 / 0.69 / 0.64 / 0.60,3.34 / 0.96 / 1.02 / 0.99 / 0.99
+state,R,1,0.87 / 0.81 / 0.77 / 0.75 / 0.73,1.91 / 0.67 / 0.40 / 0.29 / 0.23
+state,StepDecay,1,0.87 / 0.78 / 0.72 / 0.66 / 0.60,1.90 / 0.66 / 0.58 / 0.69 / 0.84

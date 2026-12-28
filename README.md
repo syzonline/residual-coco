@@ -4,18 +4,20 @@ Does carrying the raw, unnormalized state from one latent slot to the next impro
 what crosses the boundary between consecutive latent slots, and runs the interventions needed to explain any difference. "Residual Coconut" is a working
 name, not a priority claim.
 
-**It does not on GSM8K, in the setting tested here.** The root cause, the evidence and what can be concluded from it are in [results/SUMMARY.md](results/SUMMARY.md).
+**Not on GSM8K. It does when one vector is all that is left of a text.** Both answers come from GPT-2 small:
 
-- **Current study: restricted recall** (running). Does the carry help when the source text is gone and the question comes last, so that the state has to
-  hold the facts? Specification: [02-Residual-Coconut-Restricted-Recall.md](02-Residual-Coconut-Restricted-Recall.md). Design, predictions and every
-  change of the recipe: [results/recall/DESIGN.md](results/recall/DESIGN.md).
-- **Study 1: step decay on GPT-2** (finished). The first transition uses the full residual update, later ones fade back to plain Coconut.
+- **Study 2: restricted recall** (finished, [summary](results/recall/SUMMARY.md)). A text is reduced to one vector before the question arrives. After six slots
+  Residual Coconut then answers 15.0 points more of the questions about random facts than Coconut [14.7, 15.3] and 6.1 points more of those about a SQuAD
+  sentence [5.4, 6.9], over three seeds. While the text can still be read there is no gain, and in a single vector no arm gets better with more slots.
+  Specification: [02-Residual-Coconut-Restricted-Recall.md](02-Residual-Coconut-Restricted-Recall.md). Design, predictions and every change of the recipe:
+  [results/recall/DESIGN.md](results/recall/DESIGN.md).
+- **Study 1: step decay on GSM8K** (finished, [summary](results/SUMMARY.md)). The first transition uses the full residual update, later ones fade back to plain Coconut.
   This does not improve Coconut: −0.7 points [−1.9, 0.4] on the test set over three seeds. The full residual is 1.7 points worse [−2.9, −0.4]. It does not
   help with older slots hidden either, when the state is the only link between slots: −0.9 points [−2.3, 0.4], two seeds.
 - **Earlier study: Coconut against Residual Coconut** (finished). No gain on GPT-2 (one seed, −1.4 points [−4.8, 2.0]) and no test of the rule on
   Qwen2.5-0.5B, whose models ignore their latent slots. Its results are no longer in the checkout and stay in git: `git show 965f453:results/SUMMARY.md`.
 
-## Current study: restricted recall
+## Study 2: restricted recall
 
 A document is written into a memory, optional events update it, and only then the question arrives. The access condition decides what the reader gets:
 

@@ -1,0 +1,3 @@
+access,arm,seeds,"cosine with slot 1, at slots 2 to 2","size of the update, after slots 1 to 1"
+state,C,1,0.70,2.56
+state,R,1,0.99,0.13

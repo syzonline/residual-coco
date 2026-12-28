@@ -1,0 +1,5 @@
+access,arm,slot,size of the state,size of z - x,"turn of the next input, degrees",document part of the state,document part of the update,"document part, cosine with slot 1"
+state,C,1,12.565,29.8964,,10.569,27.0806,1.0
+state,C,2,30.8381,,,27.0806,,0.6959
+state,R,1,23.3265,16.5845,,13.2405,1.7458,1.0
+state,R,2,18.1975,,,13.5217,,0.9913

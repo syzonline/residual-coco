@@ -1,0 +1,5 @@
+access,difference,rate,seeds,points,95% CI,low,high,per seed,seed SD,pairs where first is better,second is better,pairs
+state,R − C,"EM, original evidence",1,4.1667,"[3.0, 5.4]",3.0271,5.4335,+4.2,,260,125,3240
+state,R − C,"EM, edited evidence",1,0.5247,"[0.2, 0.9]",0.1914,0.8591,+0.5,,23,6,3240
+state,R − C,both right,1,0.1852,"[0.0, 0.4]",0.0,0.3882,+0.2,,7,1,3240
+state,R − C,original answer under edited evidence,1,0.1235,"[-0.6, 0.7]",-0.567,0.709,+0.1,,54,50,3240

@@ -1,0 +1,4 @@
+access,arm,seed,status,precision,device,commit,validation score by epoch,chosen epoch,updates,hours,"peak memory, GB"
+state,C,17,done,bf16,NVIDIA GeForce RTX 4090,fe28894,50.7 / 55.9 / 59.4,3,4689,0.86,9.5
+state,R,17,done,bf16,NVIDIA GeForce RTX 4090,fe28894,74.8 / 76.4 / 76.0,2,4689,0.98,9.5
+state,StepDecay,17,done,bf16,NVIDIA GeForce RTX 4090,92df34b,59.4 / 66.7 / 69.1,3,4689,0.79,9.5

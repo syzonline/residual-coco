@@ -1,0 +1,9 @@
+access,arm,seeds,documents,questions,EM,all questions of a document right
+state,C,3,2010,4724,10.4088,1.2106
+state,R,3,2010,4724,15.5102,2.7032
+state,StepDecay,3,2010,4724,11.5959,1.4262
+state,Identity,3,2010,4724,17.9771,3.6816
+full,Direct,3,2010,4724,69.6321,45.6882
+full,Question only,3,2010,4724,2.4679,0.1824
+full,C,1,2010,4724,68.4511,44.5771
+full,R,1,2010,4724,68.2156,44.1294

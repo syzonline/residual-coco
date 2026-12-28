@@ -1,0 +1,4 @@
+access,arm,seeds,no cue,cue,wrong cue,cue − no cue,"no cue, filled to 32 records","cue, filled to 32 records"
+state,C,1,60.7125,99.9625,1.4625,"+39.2 [38.4, 40.1]",60.4875,99.975
+state,R,1,76.025,99.9125,48.3125,"+23.9 [23.1, 24.7]",75.5875,99.85
+state,StepDecay,1,68.9125,100.0,6.775,"+31.1 [30.3, 31.9]",68.85,99.975

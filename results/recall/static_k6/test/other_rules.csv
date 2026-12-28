@@ -1,0 +1,10 @@
+access,arm,run with the rule of,seeds,K=6
+state,C,R,1,65.75
+state,C,StepDecay,1,62.8375
+state,C,First,1,61.175
+state,R,C,1,0.025
+state,R,StepDecay,1,5.125
+state,R,First,1,0.025
+state,StepDecay,C,1,0.5125
+state,StepDecay,R,1,66.175
+state,StepDecay,First,1,1.9375

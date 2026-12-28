@@ -1,0 +1,25 @@
+access,arm,carry,seeds,keep,update,stale,joint
+state,C,as trained,3,43.4222,95.0222,2.7111,40.8
+state,C,0 at the event,3,43.4667,95.0,2.7111,40.8444
+state,C,1 at the event,3,52.2222,4.7111,48.3778,1.4889
+state,C,1 at the four other steps,3,48.9778,96.2889,2.4,46.7111
+state,R,as trained,3,63.0444,96.1333,2.2889,60.3778
+state,R,0 at the event,3,0.3556,42.4222,0.0,0.3333
+state,R,1 at the event,3,63.0667,96.0889,2.3111,60.3556
+state,R,1 at the four other steps,3,63.0667,96.0889,2.3111,60.3556
+state,StepDecay,as trained,3,52.0222,96.3778,2.0444,50.0
+state,StepDecay,0 at the event,3,43.0,99.9778,0.0,43.0
+state,StepDecay,1 at the event,3,59.8667,17.3556,46.5333,8.4889
+state,StepDecay,1 at the four other steps,3,57.1778,65.4,19.9111,34.6444
+state,First,as trained,1,45.9333,93.8,3.2,42.2
+state,First,0 at the event,1,45.8667,93.8,3.2,42.0667
+state,First,1 at the event,1,56.2667,7.5333,50.0,2.8667
+state,First,1 at the four other steps,1,50.8667,95.8,2.4,47.8667
+full,C,as trained,1,92.7333,99.9333,0.0667,92.6667
+full,C,0 at the event,1,92.8,99.9333,0.0667,92.7333
+full,C,1 at the event,1,92.8667,99.9333,0.0667,92.8
+full,C,1 at the four other steps,1,92.9333,99.8,0.2,92.7333
+full,R,as trained,1,92.9333,99.4667,0.3333,92.4
+full,R,0 at the event,1,93.1333,99.4667,0.3333,92.6
+full,R,1 at the event,1,93.0,99.5333,0.3333,92.5333
+full,R,1 at the four other steps,1,93.0,99.5333,0.3333,92.5333

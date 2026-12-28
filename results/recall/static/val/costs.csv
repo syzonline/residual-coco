@@ -1,0 +1,18 @@
+access,arm,seed,document_tokens,query_tokens,memory_elements,memory_bytes,write_passes,read_passes,write_ms,read_ms,read_ms_per_query_of_four,dtype,documents,device,precision
+state,C,17,68.0,3.0,768.0,3072.0,6.0,1.0,30.1531,5.921,1.4894,float32,25,NVIDIA GeForce RTX 4090,bf16
+state,R,17,68.0,3.0,768.0,3072.0,6.0,1.0,29.6652,5.7828,1.4804,float32,25,NVIDIA GeForce RTX 4090,bf16
+state,StepDecay,17,68.0,3.0,768.0,3072.0,6.0,1.0,30.6753,5.9842,1.5219,float32,25,NVIDIA GeForce RTX 4090,bf16
+state,Identity,17,68.0,3.0,768.0,3072.0,1.0,1.0,6.0275,6.251,1.5897,float32,25,NVIDIA GeForce RTX 4090,bf16
+state,First,17,68.0,3.0,768.0,3072.0,6.0,1.0,30.0064,5.8461,1.4875,float32,25,NVIDIA GeForce RTX 4090,bf16
+full,Direct,17,68.0,3.0,1253376.0,2506752.0,1.0,1.0,5.7447,6.7346,1.7305,bfloat16,25,NVIDIA GeForce RTX 4090,bf16
+full,Question only,17,68.0,3.0,0.0,0.0,0.0,1.0,0.0384,5.9463,1.4973,,25,NVIDIA GeForce RTX 4090,bf16
+full,C,17,68.0,3.0,1363968.0,2727936.0,7.0,1.0,39.66,6.9931,1.8218,bfloat16,25,NVIDIA GeForce RTX 4090,bf16
+full,R,17,68.0,3.0,1363968.0,2727936.0,7.0,1.0,36.7439,6.4982,1.693,bfloat16,25,NVIDIA GeForce RTX 4090,bf16
+full,StepDecay,17,68.0,3.0,1363968.0,2727936.0,7.0,1.0,36.3056,6.4019,1.6811,bfloat16,25,NVIDIA GeForce RTX 4090,bf16
+full,Pause,17,68.0,3.0,1363968.0,2727936.0,7.0,1.0,36.5538,6.5305,1.6932,bfloat16,25,NVIDIA GeForce RTX 4090,bf16
+slot_kv,C,17,68.0,3.0,110592.0,221184.0,7.0,1.0,36.7381,6.4431,1.6699,bfloat16,25,NVIDIA GeForce RTX 4090,bf16
+slot_kv,R,17,68.0,3.0,110592.0,221184.0,7.0,1.0,37.5975,6.5242,1.6985,bfloat16,25,NVIDIA GeForce RTX 4090,bf16
+slot_kv,StepDecay,17,68.0,3.0,110592.0,221184.0,7.0,1.0,36.9629,6.4479,1.6745,bfloat16,25,NVIDIA GeForce RTX 4090,bf16
+slot_kv,Pause,17,68.0,3.0,110592.0,221184.0,7.0,1.0,37.6145,6.61,1.7268,bfloat16,25,NVIDIA GeForce RTX 4090,bf16
+slot_kv,Gist,17,68.0,3.0,110592.0,221184.0,7.0,1.0,36.2687,6.4286,1.6737,bfloat16,25,NVIDIA GeForce RTX 4090,bf16
+vectors,RMT,17,68.0,3.0,4608.0,18432.0,2.0,1.0,11.7195,5.8673,1.5182,float32,25,NVIDIA GeForce RTX 4090,bf16

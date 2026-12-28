@@ -1,0 +1,10 @@
+access,arm,seed,document_tokens,query_tokens,memory_elements,memory_bytes,write_passes,read_passes,write_ms,read_ms,read_ms_per_query_of_four,dtype,documents,device,precision
+state,C,17,68.0,3.0,768.0,3072.0,6.0,1.0,30.6553,5.8445,1.4856,float32,25,NVIDIA GeForce RTX 4090,bf16
+state,R,17,68.0,3.0,768.0,3072.0,6.0,1.0,30.6125,5.7999,1.4869,float32,25,NVIDIA GeForce RTX 4090,bf16
+state,StepDecay,17,68.0,3.0,768.0,3072.0,6.0,1.0,33.3383,6.276,1.5985,float32,25,NVIDIA GeForce RTX 4090,bf16
+state,First,17,68.0,3.0,768.0,3072.0,6.0,1.0,30.4474,5.7703,1.4782,float32,25,NVIDIA GeForce RTX 4090,bf16
+state,Identity,17,68.0,3.0,768.0,3072.0,1.0,1.0,5.7192,5.9423,1.5142,float32,25,NVIDIA GeForce RTX 4090,bf16
+full,Direct,17,68.0,3.0,1345536.0,2691072.0,2.0,1.0,12.0284,6.615,1.7225,bfloat16,25,NVIDIA GeForce RTX 4090,bf16
+full,Question only,17,68.0,3.0,0.0,0.0,0.0,1.0,0.0424,5.9581,1.4955,,25,NVIDIA GeForce RTX 4090,bf16
+full,C,17,68.0,3.0,1456128.0,2912256.0,8.0,1.0,42.8959,6.5161,1.702,bfloat16,25,NVIDIA GeForce RTX 4090,bf16
+full,R,17,68.0,3.0,1456128.0,2912256.0,8.0,1.0,43.0163,6.4489,1.7039,bfloat16,25,NVIDIA GeForce RTX 4090,bf16

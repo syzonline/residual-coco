@@ -1,0 +1,10 @@
+access,arm,seeds,other key edited: B still right,other key edited: B answered with the new value,value repeated: B right,A right in both worlds of the twin,without an event: A right,without an event: B right,answer to A changed by the edit of B,answer to B changed by the edit of another key,joint with the memory of another document
+state,C,3,42.7111,16.4444,99.6889,31.3556,49.9111,50.5556,39.0667,39.5556,0.0
+state,R,3,62.9333,11.2667,100.0,53.8444,66.4889,65.4222,27.6667,28.1111,0.0
+state,StepDecay,3,51.0889,13.6,99.9111,40.3778,58.3556,58.2444,32.6667,33.3111,0.0
+state,First,1,45.6667,15.6,99.1333,35.4667,53.7333,53.2667,38.0,37.0667,0.0
+state,Identity,3,72.8667,0.0,72.8667,65.4889,73.8889,72.8667,0.0667,0.0667,0.0
+full,Direct,3,95.5333,1.3778,99.6222,94.5111,84.2,84.5556,15.5111,15.5556,
+full,Question only,3,0.4889,0.4444,0.4889,0.0,0.4889,0.4889,0.0,0.0,
+full,C,1,92.7333,2.0667,99.9333,90.8,93.0667,91.7333,5.8667,7.1333,92.5333
+full,R,1,91.2,2.5333,100.0,91.1333,91.4,91.0,7.3333,7.1333,92.3333

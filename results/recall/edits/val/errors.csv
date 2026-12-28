@@ -1,0 +1,10 @@
+access,arm,kept fact: right,kept fact: new value of the event,kept fact: other value of the document,kept fact: anything else,edited fact: right,edited fact: old value,edited fact: value of another key,edited fact: anything else
+state,C,43.4222,15.3556,24.7111,16.5111,95.0222,2.7111,1.4889,0.7778
+state,R,63.0444,10.3111,21.6889,4.9556,96.1333,2.2889,1.1333,0.4444
+state,StepDecay,52.0222,12.8667,24.4889,10.6222,96.3778,2.0444,1.2,0.3778
+state,First,45.9333,15.0,25.0,14.0667,93.8,3.2,2.1333,0.8667
+state,Identity,73.8889,0.0,23.9111,2.2,0.0,72.8667,25.1111,2.0222
+full,Direct,95.7111,1.0667,3.2222,0.0,99.5556,0.2222,0.2222,0.0
+full,Question only,0.4889,0.4222,3.2444,95.8444,0.4444,0.4889,3.2889,95.7778
+full,C,92.7333,1.6,5.6667,0.0,99.9333,0.0667,0.0,0.0
+full,R,92.9333,2.1333,4.9333,0.0,99.4667,0.3333,0.2,0.0

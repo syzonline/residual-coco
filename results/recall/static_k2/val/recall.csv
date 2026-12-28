@@ -1,0 +1,3 @@
+access,arm,seeds,K=2,95% CI at K=2,per seed at K=2,answer NLL,answer is a value of the document
+state,C,1,76.0375,"[75.3, 76.8]",76.0,0.8128,97.1625
+state,R,1,79.625,"[78.9, 80.4]",79.6,0.6572,98.2375

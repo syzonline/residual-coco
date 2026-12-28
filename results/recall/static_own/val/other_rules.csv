@@ -1,0 +1,7 @@
+access,arm,run with the rule of,seeds,K=1,K=2,K=4,K=6
+state,C,R,1,21.8,22.75,23.5,23.45
+state,C,StepDecay,1,21.8,22.75,23.1,23.8
+state,C,First,1,21.8,22.75,23.0,24.2
+state,R,C,1,75.4,69.15,53.35,32.75
+state,R,StepDecay,1,75.4,75.3,69.85,51.95
+state,R,First,1,75.4,75.3,59.8,38.6

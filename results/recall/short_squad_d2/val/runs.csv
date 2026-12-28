@@ -1,0 +1,7 @@
+access,arm,seed,status,precision,device,commit,validation score by epoch,chosen epoch,updates,hours,"peak memory, GB"
+state,C,17,done,fp32,Tesla V100S-PCIE-32GB,92df34b,3.7 / 5.3 / 5.4,3,3270,1.45,8.5
+state,R,17,done,fp32,Tesla V100S-PCIE-32GB,424c3c7,7.3 / 8.5 / 7.7,2,3270,1.17,8.5
+state,StepDecay,17,missing,,,,,,,,
+state,Identity,17,missing,,,,,,,,
+full,Direct,17,done,fp32,Tesla V100S-PCIE-32GB,92df34b,58.4 / 58.8 / 58.2,2,3270,1.08,16.9
+full,Question only,17,missing,,,,,,,,

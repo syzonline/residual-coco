@@ -1,0 +1,13 @@
+access,arm,mean update used,seeds,keep,update,stale,joint
+state,C,"nowhere, as trained",3,43.4222,95.0222,2.7111,40.8
+state,C,at the four steps without an event,3,0.4222,0.3778,0.3111,0.0
+state,C,at the event only,3,0.4,0.4,0.2667,0.0
+state,R,"nowhere, as trained",3,63.0444,96.1333,2.2889,60.3778
+state,R,at the four steps without an event,3,61.7333,97.1333,1.8444,59.7556
+state,R,at the event only,3,69.0667,0.0,68.7111,0.0
+state,StepDecay,"nowhere, as trained",3,52.0222,96.3778,2.0444,50.0
+state,StepDecay,at the four steps without an event,3,0.5556,0.5333,0.4222,0.0
+state,StepDecay,at the event only,3,43.7111,0.2444,43.0444,0.1333
+state,First,"nowhere, as trained",1,45.9333,93.8,3.2,42.2
+state,First,at the four steps without an event,1,0.5333,0.4667,0.1333,0.0
+state,First,at the event only,1,0.6667,0.6667,0.4,0.0

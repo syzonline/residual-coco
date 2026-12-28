@@ -1,7 +1,8 @@
 # Why the residual does not help Coconut
 
 Status on 2026-12-27. All runs are finished and scored on the test set: the main study (18 GPT-2 runs), the two-slot pairs (6 runs), both with three seeds,
-and the pairs with older slots hidden ([design](gpt2_state_only/DESIGN.md), 4 runs, two seeds).
+and the pairs with older slots hidden ([design](gpt2_state_only/DESIGN.md), 4 runs, two seeds). The follow-up on a task where the carry does help is in
+[recall/SUMMARY.md](recall/SUMMARY.md).
 
 ## In short
 
@@ -165,7 +166,8 @@ help when it is the only link between slots either (−0.9 [−2.3, 0.4], two se
 **What could change this judgement**
 
 - **A task with more to remember.** Here every slot can still read the question, and only a few intermediate results have to be passed on. If facts disappear
-  before they are asked for, a carry could matter.
+  before they are asked for, a carry could matter. **Tested since then:** it does if one vector is all that is left of the text, by 15.0 points
+  [14.7, 15.3] in delayed recall, and not while the text can still be read ([study 2](recall/SUMMARY.md)).
 - **A longer schedule.** These models train 5 latent epochs, the original Coconut 22, and C reaches 22.1% here against the 34.1% of the paper.
 
 **What I would do.** Stop varying the carry in this setting: from R to C, every step toward less carry was level or better. Passing C's state on is worth only 2.0 points
