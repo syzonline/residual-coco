@@ -106,6 +106,16 @@ def test_static_report(small, reports):  # noqa: F811
     assert states["state", "R", "29"] == "done" and ("state", "Identity", "29") not in states  # only the core arms are planned at every seed
 
 
+def test_report_of_a_study_with_one_budget(small, reports):  # noqa: F811
+    run, config = small
+    path = arms(config("static_k6", "static", "[6]"), "  state: [coconut, residual]\n")
+    for arm in ("coconut", "residual"):
+        run(train, path, "state", arm)
+        run(evaluate, path, "state", arm, "--split", "val")
+    read = reports("static_k6")
+    assert [r["K"] for r in read("contrasts")] == ["6"] and "K=12, not trained" in read("recall")[0]
+
+
 def test_edit_report(small, reports):  # noqa: F811
     run, config = small
     path = arms(config("edits", "edits", "[6]", "[]", "[4]"), "  state: [coconut, residual]\n")

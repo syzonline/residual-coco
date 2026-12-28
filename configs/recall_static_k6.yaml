@@ -1,0 +1,6 @@
+# Does the gap between C and R depend on training several slot budgets together? Every batch uses six slots here.
+inherit: recall_static.yaml
+budgets: [6]
+arms:
+  state: [coconut, residual, residual_step_decay]
+core: {}

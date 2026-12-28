@@ -1,0 +1,8 @@
+# As recall_static_k6, with two slots in every batch. R, First and StepDecay are the same model here.
+inherit: recall_static.yaml
+budgets: [2]
+extrapolated: []
+primary_budget: 2
+arms:
+  state: [coconut, residual]
+core: {}

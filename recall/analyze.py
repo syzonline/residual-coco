@@ -23,7 +23,7 @@ from recall.data import EVENT_STEPS, WORLDS, load_rows
 from recall.model import CARRY_ARMS
 from recall.runs import cells, folder, load, report_dir, start_folder
 
-STUDIES = ("static", "static_pretrained", "edits", "short_squad", "short_squad_d2", "squad_paragraph")
+STUDIES = ("static", "static_k2", "static_k6", "static_pretrained", "edits", "short_squad", "short_squad_d2", "squad_paragraph")
 C, R, DECAY, FIRST = "coconut", "residual", "residual_step_decay", "residual_first"
 SHORT = {C: "C", R: "R", DECAY: "StepDecay", FIRST: "First", "identity": "Identity", "direct": "Direct", "question_only": "Question only",
          "pause": "Pause", "gist": "Gist", "rmt": "RMT"}
@@ -247,7 +247,7 @@ def static_contrasts(study):
             for K in study.cfg["budgets"]:
                 out.append(name | {"K": str(K)} | renamed(difference(study.main, get(a, K), get(b, K)))
                            | {"answer NLL": cell(summary(study.main, get(a, K, kind="nll") - get(b, K, kind="nll"), 1), True)})
-            if "identity" not in (a, b):
+            if "identity" not in (a, b) and min(study.cfg["budgets"]) == 1 < K0:
                 out.append(name | {"K": f"change from 1 to {K0}"} | renamed(difference(study.main, get(a, K0) - get(a, 1), get(b, K0) - get(b, 1))))
     return out
 
@@ -626,7 +626,9 @@ def text_figure(study, tables, path):
 
 # --------------------------------------------------------------------------------------------------------- report
 
-TITLES = {"static": "Delayed key-value recall", "static_pretrained": "Delayed key-value recall without the shared start (pilot)", "edits": "One fact edited, another one kept", "short_squad": "Short SQuAD",
+TITLES = {"static": "Delayed key-value recall", "static_k2": "Delayed key-value recall, trained with two slots only",
+          "static_k6": "Delayed key-value recall, trained with six slots only",
+          "static_pretrained": "Delayed key-value recall without the shared start (pilot)", "edits": "One fact edited, another one kept", "short_squad": "Short SQuAD",
           "short_squad_d2": "Short SQuAD with two distractor sentences", "squad_paragraph": "SQuAD paragraphs"}
 NOTES = {  # table: (heading, how to read it)
     "recall": ("Recall by arm", "Percent of questions answered with the right token, no cue. Mean over the loads {loads}, up to four questions per document, every "

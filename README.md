@@ -31,6 +31,7 @@ A document is written into a memory, optional events update it, and only then th
 | `recall_static` | N random key-value records, one is asked for |
 | `recall_edits` | one record is overwritten between two slots, another one has to survive |
 | `recall_short_squad`, `recall_short_squad_d2`, `recall_squad_paragraph` | SQuAD questions about one sentence, three sentences or a paragraph |
+| `recall_static_k2`, `recall_static_k6` | `recall_static` trained with two or with six slots only |
 | `recall_static_pretrained` | the pilot: `recall_static` without the shared warm-up |
 
 ```bash
@@ -40,6 +41,7 @@ bash scripts/run_recall.sh prepare-synthetic
 python -m pytest -q tests                                            # CPU only
 GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh start             # the shared warm-up of the synthetic tasks, one run per seed
 GPUS=0 SEEDS="17" bash scripts/run_recall.sh access                  # delayed recall, every arm and access condition
+GPUS=0 SEEDS="17" bash scripts/run_recall.sh fixed                   # delayed recall with a single slot budget in training
 GPUS=0 SEEDS="17" bash scripts/run_recall.sh edits                   # timed edits
 bash scripts/run_recall.sh prepare-text                              # downloads SQuAD and the counterfactual pairs
 GPUS=0 SEEDS="17" bash scripts/run_recall.sh text
