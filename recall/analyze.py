@@ -225,7 +225,7 @@ def static_tables(study):
                 f"mean updates, K={K}": float(study.main.mean(target(study, access, arm, seeds, K, "shared")).mean() * 100) for K in budgets if K > 1}
                 | {f"mean updates − as trained, K={K0}": cell(summary(study.main, mean - own), True)})
     out |= {"recall": recall, "by_load": by_load, "contrasts": static_contrasts(study), "cues": cues, "content": content, "positions": places,
-            "readout": readouts, "other_rules": crossed, "shared_updates": shared, "start": start_rows(study), "motion": motion_rows(study)}
+            "readout": readouts, "other_rules": crossed, "shared_updates": shared, "document_part": part_rows(study), "start": start_rows(study), "motion": motion_rows(study)}
     return out
 
 
@@ -308,15 +308,34 @@ def place_rows(study, access, arm, seeds, name, K):
     return out
 
 
+def movement(study, access, arm):
+    """The numbers of evaluate.motion, (seeds x documents, slots, numbers), for the primary loads and up to the primary budget."""
+    chosen = np.isin(study.loads, study.cfg["primary_loads"])
+    return np.concatenate([study.data[access, arm, s]["motion"][chosen, : study.cfg["primary_budget"]] for s in study.seeds((access, arm))])
+
+
 def motion_rows(study):
-    """Median size of the raw state and of the update after each slot, and the turn between consecutive slot inputs."""
+    """Medians over documents and seeds of everything that evaluate.motion saves."""
+    names = ("size of the state", "size of z - x", "turn of the next input, degrees", "document part of the state", "document part of the update",
+             "document part, cosine with slot 1")
     out = []
     for access, arm in study.cells:
         if arm in CARRY_ARMS and study.seeds((access, arm)):
-            found = np.stack([study.data[access, arm, s]["motion"] for s in study.seeds((access, arm))])[:, :, : study.cfg["primary_budget"] - 1]
-            middle = np.median(found, axis=(0, 1))
-            out += [{"access": access, "arm": SHORT[arm], "after slot": t + 1, "size of the state (RMS)": float(m[0]), "size of the update (RMS)": float(m[1]),
-                     "turn of the next input, degrees": float(m[2])} for t, m in enumerate(middle)]
+            for t, m in enumerate(np.median(movement(study, access, arm), 0)):
+                out.append({"access": access, "arm": SHORT[arm], "slot": t + 1} | {k: None if np.isnan(v) else float(v) for k, v in zip(names, m)})
+    return out
+
+
+def part_rows(study):
+    """The document part of the state in one line per arm: how much of the first one is left, and how much each transition writes."""
+    out = []
+    for access, arm in study.cells:
+        if arm in CARRY_ARMS and study.seeds((access, arm)):
+            m = movement(study, access, arm)
+            cosine, ratio = np.median(m[:, 1:, 5], 0), np.median(m[:, :-1, 4] / m[:, :-1, 3], 0)
+            out.append({"access": access, "arm": SHORT[arm], "seeds": len(study.seeds((access, arm))),
+                        f"cosine with slot 1, at slots 2 to {len(m[0])}": " / ".join(f"{v:.2f}" for v in cosine),
+                        f"size of the update, after slots 1 to {len(ratio)}": " / ".join(f"{v:.2f}" for v in ratio)})
     return out
 
 
@@ -398,7 +417,7 @@ def edit_tables(study):
                 first, second = (study.rates(study.predictions(access, arm, seeds, "worlds", "target", t0)) for arm in (a, b))
                 out["contrasts"] += [{"access": access, "difference": f"{SHORT[a]} − {SHORT[b]}", "rate": k} | {
                     "points" if n == "difference" else n: v for n, v in difference(study.main, first[k], second[k]).items()} for k in RATES]
-    return out
+    return out | {"document_part": part_rows(study), "motion": motion_rows(study)}
 
 
 # ------------------------------------------------------------------------------------------------- task 3: SQuAD
@@ -653,6 +672,9 @@ NOTES = {  # table: (heading, how to read it)
     "other_rules": ("Weights of one rule run with another", "The trained weights stay, only the carry changes at test time."),
     "shared_updates": ("Which updates know about the document?", "A test-time intervention. The update is what a transition adds to the part of the state that its rule carries over. "
                        "Here it is replaced by its mean over the documents of the batch, which says nothing about a single one. Target question alone in delayed recall."),
+    "document_part": ("What do the transitions do to the part of the state that is special to the document?", "That part is the difference from the mean over the batch. "
+                      "The cosine compares it with the one in slot 1. The size of the update is relative to the part that is already in the state: near 0 it leaves the memory alone. "
+                      "For C the update is the whole next state. Medians over documents, K={K}."),
     "start": ("The shared start, before any transition is trained", "All arms begin with these weights. The target question alone, mean over the loads {loads}."),
     "motion": ("Movement of the state", "CSV only."),
     "rates": ("Rates after the edit", "Event before slot {step}, K={K}, mean over the loads {loads}. Keep: the untouched fact is right. Update: the edited fact has its new value. "

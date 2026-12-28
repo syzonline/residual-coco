@@ -131,7 +131,7 @@ class RecallModel(nn.Module):
                     carried = step_alpha(rule.carry, t, rule.gamma) * before.float()
                     s = carried + (s - carried).mean(0, keepdim=True)
                 if trace is not None:
-                    trace.append(step)
+                    trace.append((*step, s))
             states.append(s)
         return states
 
@@ -139,7 +139,7 @@ class RecallModel(nn.Module):
         """{K: Memory} for every budget, from one write.
 
         events = {t: (ids, mask)} arrive right before slot input t. alphas = {t: 0 or 1} overrides the carry at single transitions.
-        trace, if a list, collects (s_t, x_t, z_t). shared: see strict_states, for the state condition only.
+        trace, if a list, collects (s_t, x_t, z_t, s_{t+1}). shared: see strict_states, for the state condition only.
         """
         assert not shared or method.access == "state"
         events, rows = events or {}, len(document)
@@ -179,10 +179,10 @@ class RecallModel(nn.Module):
                 full = Memory(pos=st.pos, cache=st.cache, mask=st.mask, slots=tuple(columns))
                 memories[t] = full.only_slots(columns) if method.access == "slot_kv" else full
             if t < max(budgets) and method.arm in CARRY_ARMS:
-                rule = forced(method.rule, t, alphas)
+                rule, before = forced(method.rule, t, alphas), st.s
+                st.s = next_state(rule.carry, before, x, z, t, added=self.backbone.added(st.pos - 1), gamma=rule.gamma)
                 if trace is not None:
-                    trace.append((st.s, x, z))
-                st.s = next_state(rule.carry, st.s, x, z, t, added=self.backbone.added(st.pos - 1), gamma=rule.gamma)
+                    trace.append((before, x, z, st.s))
         return memories
 
     # -------------------------------------------------------------------------------------------------- read

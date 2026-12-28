@@ -190,7 +190,8 @@ def test_rules_by_hand_and_where_they_agree(recall, access):
     for arm in CARRY_ARMS:
         traces[arm] = []
         recall.write(Method(arm, access), **batch["write"], budgets=(6,), trace=traces[arm])
-        for t, ((s, x, z), (later, _, _)) in enumerate(zip(traces[arm], traces[arm][1:]), 1):
+        for t, ((s, x, z, new), (later, *_)) in enumerate(zip(traces[arm], traces[arm][1:]), 1):
+            assert torch.equal(new, later)
             real = batch["write"]["events"].get(t, (None, torch.zeros(2, 1)))[1].sum(1).long()  # event tokens before x_t, by row
             before = 0 if access == "state" else batch["write"]["document_mask"].sum(1) + t - 1 + (5 * torch.tensor([0, 1]) if t > 3 else 0)
             p = recall.backbone.hf.transformer.wpe(before + real)
@@ -413,7 +414,9 @@ def test_train_resume_reload_and_score(small, monkeypatch, capsys):
     assert np.allclose(got["run_as_residual_first.nll"][:, 0, :2], same[:, :2]) and not np.allclose(got["run_as_coconut.nll"][:, 0, 1:], same[:, 1:])
     assert np.allclose(got["run_as_coconut.nll"][:, 0, 0], same[:, 0])
     assert np.allclose(got["shared.nll"][:, 0, 0], same[:, 0]) and not np.allclose(got["shared.nll"][:, 0, 1:], same[:, 1:])
-    assert got["motion"].shape == (21, 11, 3) and np.isnan(got["motion"][:, -1, 2]).all() and np.isfinite(got["motion"][:, :-1]).all()
+    moved = got["motion"]  # twelve slots, eleven transitions, and x_12 is never fed to a transition
+    assert moved.shape == (21, 12, 6) and np.isfinite(moved[..., [0, 3, 5]]).all() and np.isfinite(moved[:, :-1, [1, 4]]).all() and np.isfinite(moved[:, :-2, 2]).all()
+    assert np.isnan(moved[:, -1, [1, 2, 4]]).all() and np.isnan(moved[:, -2, 2]).all()
 
 
 @pytest.mark.parametrize("access, arm", [("slot_kv", "gist"), ("vectors", "rmt"), ("full", "coconut"), ("full", "question_only"), ("state", "identity")])
@@ -536,6 +539,17 @@ def test_mean_updates_leave_only_the_carry(recall, arm, alphas):
     assert all(torch.equal(a, b) for a, b in zip(late[:4], own[:4])) and not torch.allclose(late[4], own[4])
     with pytest.raises(AssertionError):
         recall.write(Method(arm, "full"), **collate(episodes(), MARKERS, PAD)["write"], shared=(1,))
+
+
+def test_motion_by_hand():
+    """Two documents. The mean of s_1 is (2, 0), so the document parts are (1, 0) and (-1, 0). The update adds (5, 2) and (5, -2)."""
+    s, new = torch.tensor([[3.0, 0], [1, 0]]), torch.tensor([[8.0, 2], [6, -2]])
+    x, z = torch.tensor([[1.0, 0], [0, 2]]), torch.tensor([[1.0, 4], [0, 6]])
+    r = evaluate.motion([([1, 0], [(s, x, z, new)])], 2, Method("residual", "state").rule)
+    nan = np.nan
+    assert np.allclose(r[1], [[3 / 2**0.5, 8**0.5, nan, 0.5**0.5, 2**0.5, 1], [34**0.5, nan, nan, 2.5**0.5, nan, 5**-0.5]], equal_nan=True)  # row 1 is the first document
+    c = evaluate.motion([([0, 1], [(s, x, z, new)])], 2, Method("coconut", "state").rule)
+    assert np.allclose(c[0, 0, 4], 2.5**0.5) and np.allclose(np.delete(c[0], 4, 1), np.delete(r[1], 4, 1), equal_nan=True)  # the update of C is the next state
 
 
 def test_transplanted_first_state_reproduces_the_donor(recall):

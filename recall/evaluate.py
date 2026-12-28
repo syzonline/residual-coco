@@ -23,6 +23,7 @@ from recall.data import EVENT_STEPS, WORLDS, collate, edit_episode, edit_train_e
 from recall.model import ACCESS, CARRY_ARMS, map_cache
 from recall.runs import budgets_of, folder, load, load_trained
 from recall.text import ANSWER_LIMIT, VARIANTS, by_document, exact, f1, text_episode
+from rollout import step_alpha
 
 
 # ----------------------------------------------------------------------------------------------- one-token answers
@@ -77,16 +78,27 @@ def slots_only(memory):
     return memory.only_slots(memory.slots)
 
 
-def motion(trace, n):
-    """Per document and transition: size of s_t and of the update, and the turn from x_t to x_{t+1} in degrees."""
-    steps = max(len(s) for _, s in trace)
-    out = np.full((n, steps, 3), np.nan, np.float32)
-    rms = lambda v: v.float().pow(2).mean(-1).sqrt()
+def motion(trace, n, rule):
+    """Six numbers per document and slot t, with one more slot than transitions. Missing ones are nan.
+
+    0  size of s_t                                   3  size of the document part of s_t
+    1  size of z_t - x_t                             4  size of the document part of the update s_{t+1} - alpha_t s_t
+    2  turn from x_t to x_{t+1}, in degrees          5  cosine between the document parts of s_t and s_1
+
+    The document part of a vector is its difference from the mean over the batch. Sizes are root mean squares.
+    """
+    out = np.full((n, max(len(parts) for _, parts in trace) + 1, 6), np.nan, np.float32)
+    rms, part = lambda v: v.float().pow(2).mean(-1).sqrt(), lambda v: v.float() - v.float().mean(0)
+    cosine = lambda a, b: F.cosine_similarity(a.float(), b.float(), dim=-1).clamp(-1, 1)
     for rows, parts in trace:
-        for t, (s, x, z) in enumerate(parts):
-            out[rows, t, 0], out[rows, t, 1] = rms(s).cpu(), rms(z.float() - x.float()).cpu()
+        states = [p[0] for p in parts] + [parts[-1][3]]
+        for t, s in enumerate(states):
+            out[rows, t, 0], out[rows, t, 3], out[rows, t, 5] = rms(s).cpu(), rms(part(s)).cpu(), cosine(part(s), part(states[0])).cpu()
+        for t, (s, x, z, new) in enumerate(parts):
+            update = new.float() - step_alpha(rule.carry, t + 1, rule.gamma) * s.float()
+            out[rows, t, 1], out[rows, t, 4] = rms(z.float() - x.float()).cpu(), rms(part(update)).cpu()
             if t + 1 < len(parts):
-                out[rows, t, 2] = torch.rad2deg(torch.arccos(F.cosine_similarity(x.float(), parts[t + 1][1].float()).clamp(-1, 1))).cpu()
+                out[rows, t, 2] = torch.rad2deg(torch.arccos(cosine(x, parts[t + 1][1]))).cpu()
     return out
 
 
@@ -102,7 +114,7 @@ def static_arrays(model, tok, method, cfg, split):
     plain = made("uncued", 4)
     store("uncued", plain, budgets_of(cfg, method, extrapolate=True), trace=trace)
     if trace:
-        out["motion"] = motion(trace, len(rows))
+        out["motion"] = motion(trace, len(rows), method.rule)
     for condition in ("cued", "wrong_cue", "uncued_filler", "cued_filler"):
         store(condition, made(condition), budgets)
     store("twin", made("twin", 2), budgets)
@@ -134,6 +146,8 @@ def edit_arrays(model, tok, method, cfg, split):
     if method.arm != "question_only" and method.arm != "direct":
         store("swapped", target, (), change=neighbour_memory)
     if method.arm in CARRY_ARMS:
+        ask(model, tok, method, target, cfg, budget, trace=(trace := []))
+        out["motion"] = motion(trace, len(rows), method.rule)
         for alpha in (0, 1):  # the same state before the event, one other coefficient, and everything after it recomputed
             store(f"alpha{alpha}", target, (), alphas={step: alpha})
         if method.access == "state":  # updates that know nothing about the single document: at the event only, or everywhere else
