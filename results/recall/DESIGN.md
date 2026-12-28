@@ -85,3 +85,22 @@ So the obstacle is learning to bind, not the size of the memory. The last condit
 What this changes in the reading: the arms no longer have to discover binding. They have to keep, move or update a state that already holds several records. The start is trained with the same reader and the same first state as C, R, StepDecay, First and Identity. Arms with another kind of memory (`slot_kv`, RMT, Gist) also start from it, but it was not made for them.
 
 **2. Micro-batches of natural text** are now also limited by their padded length. This changes memory use only.
+
+**3. Runs with one fixed slot budget.** With the shared start, C stays well behind R under `state` access. The brief asks for fixed-budget runs if a result may depend on training several budgets together. `recall_static_k6` therefore trains C and R with six slots in every batch, and `recall_static_k2` with two. Seed 17 only.
+
+**4. A longer run of C and R.** C still improves from epoch to epoch (51.6, 55.2, 57.2% on validation at K=6, seed 17), so the gap could be a matter of training time. `recall_static_long` trains both for nine epochs, seed 17 only. The main runs keep three epochs.
+
+**5. One more control on natural text.** The weights of C, R and StepDecay are also scored with the carry of C or of R, as delayed recall did from the beginning.
+
+### What the start can do before any transition is trained
+
+The start was trained with one slot, where all rules are the same model. These are its scores with more slots, on validation, target question only, mean over N=2, 4, 8, 16, in percent:
+
+| Rule | K=1, seeds 17 / 29 / 43 | K=2 | K=4 | K=6 |
+|---|---|---|---|---|
+| C | 81.4 / 82.7 / 79.4 | 45.2 / 51.3 / 50.1 | 11.4 / 11.6 / 11.6 | 1.8 / 2.2 / 2.2 |
+| R | 81.4 / 82.7 / 79.4 | 58.9 / 61.3 / 61.4 | 41.7 / 44.9 / 46.7 | 33.8 / 37.0 / 40.6 |
+| StepDecay | 81.4 / 82.7 / 79.4 | 58.9 / 61.3 / 61.4 | 27.0 / 27.8 / 30.8 | 6.7 / 7.4 / 7.8 |
+| First | 81.4 / 82.7 / 79.4 | 58.9 / 61.3 / 61.4 | 14.8 / 13.9 / 15.9 | 2.4 / 2.6 / 2.7 |
+
+An untrained transition of R already keeps a part of the memory. An untrained transition of C destroys nearly all of it within five steps. So R begins closer to the goal, and all arms then get the same number of updates on the same batches. The comparison says which rule learns to keep and edit a memory within this budget, not what either rule could reach without a limit. Item 4 tests a part of that question.
