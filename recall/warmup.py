@@ -5,7 +5,7 @@
 Trained with one slot and one-vector access, where every carry rule is the same model, so the start favours none of them. It begins
 with two records and two possible keys. The key pool doubles up to its full size, and then the next load joins, each time the recent
 loss of every current load is below `next_below`. All arms of the seed continue from the last weights in runs/recall/start/seed<seed>/.
-Documents are fresh draws from the training pools.
+Documents are fresh draws from the training pools. Afterwards the start is scored with more slots under every rule (carry.json, validation).
 """
 
 import argparse
@@ -19,8 +19,8 @@ import torch
 from checkpoints import DEVICE, autocast
 from recall.data import Episode, collate, load_pools, load_rows, lookup, static_document, static_episode
 from recall.evaluate import ask
-from recall.model import Method
-from recall.runs import build, check_start, facts, load, save, start_folder
+from recall.model import CARRY_ARMS, Method
+from recall.runs import build, check_start, facts, load, load_start, save, start_folder
 from train import lr_factor
 
 METHOD = Method("coconut", "state")  # with one slot, any carry rule is this model
@@ -34,26 +34,28 @@ def draw(rng, pools, keys, values, load, queries=8):
     return Episode("", "", "train", "static", static_document(pools, row), asked, meta={"load": load})
 
 
-def recall_by_load(model, tok, cfg, episodes):
-    pred, _ = ask(model, tok, METHOD, episodes, cfg, [1])
-    right, loads = pred[:, 0, 0] == [e.queries[0].answer[0] for e in episodes], np.array([e.meta["load"] for e in episodes])
-    return {int(n): round(float(right[loads == n].mean()), 4) for n in np.unique(loads)}
+def recall_by_load(model, tok, cfg, episodes, method=METHOD, budgets=(1,)):
+    """{load: recall}, or {slots: {load: recall}} for several budgets."""
+    pred, _ = ask(model, tok, method, episodes, cfg, list(budgets))
+    gold, loads = np.array([e.queries[0].answer[0] for e in episodes]), np.array([e.meta["load"] for e in episodes])
+    found = {K: {int(n): round(float((pred[:, 0, b] == gold)[loads == n].mean()), 4) for n in np.unique(loads)} for b, K in enumerate(budgets)}
+    return found if len(budgets) > 1 else found[budgets[0]]
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", required=True)
-    parser.add_argument("--seed", type=int, required=True)
-    args = parser.parse_args()
-    cfg, seed = load(args.config), args.seed
-    start, out = cfg["start"], start_folder(seed)
-    if (out / "start.pt").exists():
-        check_start(cfg, seed)
-        print(f"{out} is complete")
-        return
-    out.mkdir(parents=True, exist_ok=True)
-    torch.backends.cuda.matmul.allow_tf32 = True
+def score_carries(cfg, seed, out):
+    """What each rule does to the state of the start before any transition is trained. Needs no further run, only the saved weights."""
+    model, tok = build(cfg, METHOD, seed)
+    load_start(cfg, model, seed)
+    model.eval()
+    episodes, pools = load_rows("static", "val"), load_pools()
+    episodes = [static_episode(pools, r) for r in episodes]
+    found = {arm: recall_by_load(model, tok, cfg, episodes, Method(arm, "state", cfg["step_decay_gamma"]), cfg["budgets"]) for arm in CARRY_ARMS}
+    (out / "carry.json").write_text(json.dumps(found, indent=2) + "\n")
+    print(json.dumps(found))
 
+
+def fit(cfg, seed, out):
+    start = cfg["start"]
     model, tok = build(cfg, METHOD, seed)
     markers, params = model.backbone.marker_ids.tolist(), [p for p in model.parameters() if p.requires_grad]
     optimizer = torch.optim.AdamW(params, lr=start["lr"], weight_decay=cfg["weight_decay"], fused=DEVICE == "cuda")
@@ -75,8 +77,8 @@ def main():
         scheduler.step()
         optimizer.zero_grad(set_to_none=True)
         recent.setdefault(n, deque(maxlen=RECENT)).append(loss.item())
-        fit = {m: float(np.mean(recent[m])) for m in loads if m in recent}
-        entry = {"update": update, "keys": size, "loads": list(loads), "loss": {m: round(v, 3) for m, v in fit.items()}}
+        level = {m: float(np.mean(recent[m])) for m in loads if m in recent}
+        entry = {"update": update, "keys": size, "loads": list(loads), "loss": {m: round(v, 3) for m, v in level.items()}}
         if update % 50 == 0:
             log.write(json.dumps(entry | {"seconds": round(time.time() - began, 1)}) + "\n")
         if update % start["validate_every"] == 0 or update == start["updates"]:
@@ -85,7 +87,7 @@ def main():
             model.train()
             log.write(json.dumps(found) + "\n")
             print(json.dumps(found), flush=True)
-        if len(fit) == len(loads) and all(len(recent[m]) == RECENT and v < start["next_below"] for m, v in fit.items()):
+        if len(level) == len(loads) and all(len(recent[m]) == RECENT and v < start["next_below"] for m, v in level.items()):
             if size < len(keys):
                 size = min(2 * size, len(keys))
             elif waiting:
@@ -94,6 +96,24 @@ def main():
 
     (out / "run.json").write_text(json.dumps(facts(cfg, METHOD, seed, model) | {"final": found}, indent=2))
     save(out / "start.pt", {n: p.detach().cpu() for n, p in model.named_parameters() if p.requires_grad})
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--config", required=True)
+    parser.add_argument("--seed", type=int, required=True)
+    args = parser.parse_args()
+    cfg, seed = load(args.config), args.seed
+    out = start_folder(seed)
+    torch.backends.cuda.matmul.allow_tf32 = True
+    if (out / "start.pt").exists():
+        check_start(cfg, seed)
+        print(f"{out} is trained")
+    else:
+        out.mkdir(parents=True, exist_ok=True)
+        fit(cfg, seed, out)
+    if not (out / "carry.json").exists():
+        score_carries(cfg, seed, out)
 
 
 if __name__ == "__main__":

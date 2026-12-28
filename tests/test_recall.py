@@ -461,7 +461,10 @@ def test_shared_start_grows_and_every_arm_continues_from_it(small, capsys):
     assert [(r["keys"], r["loads"]) for r in lines if "recall_by_load" not in r] == [(16, [2, 4])]  # 10 batches a level: 4, 8, 16 keys, then load 4
     assert [r["update"] for r in lines if "recall_by_load" in r] == [40, 80] and set(lines[-1]["recall_by_load"]) == {"1", "2", "4"}
     run(warmup, path)
-    assert "is complete" in capsys.readouterr().out
+    assert "is trained" in capsys.readouterr().out
+    carry = json.loads((runs.start_folder(17) / "carry.json").read_text())
+    assert set(carry) == set(CARRY_ARMS) and all(set(by_slots) == {"1", "2", "4", "6"} for by_slots in carry.values())
+    assert all(carry[arm]["1"] == lines[-1]["recall_by_load"] for arm in CARRY_ARMS) and carry["residual"]["2"] == carry["residual_first"]["2"]
 
     started = torch.load(runs.start_folder(17) / "start.pt", weights_only=True)
     cfg, seen = runs.load(path), {}

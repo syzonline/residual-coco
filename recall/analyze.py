@@ -21,7 +21,7 @@ from analyze import table, write_csv
 from config import ROOT, read_rows
 from recall.data import EVENT_STEPS, WORLDS, load_rows
 from recall.model import CARRY_ARMS
-from recall.runs import cells, folder, load, report_dir
+from recall.runs import cells, folder, load, report_dir, start_folder
 
 STUDIES = ("static", "static_pretrained", "edits", "short_squad", "short_squad_d2", "squad_paragraph")
 C, R, DECAY, FIRST = "coconut", "residual", "residual_step_decay", "residual_first"
@@ -220,7 +220,17 @@ def static_tables(study):
                 crossed.append(name | {"run with the rule of": SHORT[other], "seeds": len(seeds)} | {
                     f"K={K}": float(study.main.mean(study.scores(access, arm, seeds, K, f"run_as_{other}")).mean() * 100) for K in budgets})
     out |= {"recall": recall, "by_load": by_load, "contrasts": static_contrasts(study), "cues": cues, "content": content, "positions": places,
-            "readout": readouts, "other_rules": crossed, "motion": motion_rows(study)}
+            "readout": readouts, "other_rules": crossed, "start": start_rows(study), "motion": motion_rows(study)}
+    return out
+
+
+def start_rows(study):
+    """The shared start before any transition is trained, always on validation."""
+    out = []
+    for seed in study.cfg["seeds"] if study.cfg.get("start") and study.split == "val" else ():
+        path = start_folder(seed) / "carry.json"
+        for arm, by_slots in (json.loads(path.read_text()) if path.exists() else {}).items():
+            out.append({"rule": SHORT[arm], "seed": seed} | {f"K={K}": 100 * float(np.mean([r[str(n)] for n in study.cfg["primary_loads"]])) for K, r in by_slots.items()})
     return out
 
 
@@ -629,6 +639,7 @@ NOTES = {  # table: (heading, how to read it)
     "positions": ("Place of the asked record", "CSV only."),
     "readout": ("One writer, two readouts, K={K}", "A test-time intervention on the arms trained with full access: the reader keeps its positions and loses everything but the slots."),
     "other_rules": ("Weights of one rule run with another", "The trained weights stay, only the carry changes at test time."),
+    "start": ("The shared start, before any transition is trained", "All arms begin with these weights. The target question alone, mean over the loads {loads}."),
     "motion": ("Movement of the state", "CSV only."),
     "rates": ("Rates after the edit", "Event before slot {step}, K={K}, mean over the loads {loads}. Keep: the untouched fact is right. Update: the edited fact has its new value. "
               "Stale: it still has the old one. Joint: both facts are right."),
