@@ -98,6 +98,10 @@ What this changes in the reading: the arms no longer have to discover binding. T
 - *Carry at the quiet steps:* in the edit task the coefficient is set to 1 at all steps without an event. This asks whether the weights of C keep more if nothing else changes.
 - *Document part of the state:* its difference from the mean over the batch. The reports give its cosine with the one in slot 1 and the size of each update relative to it.
 
+**7. First is run at seed 17 only.** There it equals C within half a point on delayed recall and on the edit task, so the time goes to the other access conditions.
+
+**Frozen for the test set.** Models, scoring code and the choices above are fixed from here on. Test scores are computed by the same queue, but not opened before all validation runs are finished.
+
 ### What the start can do before any transition is trained
 
 The start was trained with one slot, where all rules are the same model. These are its scores with more slots, on validation, target question only, mean over N=2, 4, 8, 16, in percent:

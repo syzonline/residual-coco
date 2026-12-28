@@ -18,5 +18,5 @@ arms:
   full: [direct, question_only, coconut, residual, residual_step_decay]
   slot_kv: [coconut, residual, residual_step_decay]
 core:                            # repeated at every seed
-  state: [coconut, residual, residual_step_decay, residual_first, identity]
+  state: [coconut, residual, residual_step_decay, identity]
   full: [direct, question_only]

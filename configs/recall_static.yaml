@@ -16,6 +16,6 @@ arms:
   slot_kv: [coconut, residual, residual_step_decay, pause, gist]     # pause here is Gist with one shared embedding
   vectors: [rmt]
 core:                            # repeated at every seed
-  state: [coconut, residual, residual_step_decay, identity, residual_first]
+  state: [coconut, residual, residual_step_decay, identity]
   full: [direct, question_only, coconut, residual]
   slot_kv: [coconut, residual]
