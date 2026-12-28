@@ -4,16 +4,19 @@
 
 Written from the brief with plain Hugging Face GPT-2. It shares the data files, the weights and nothing else with recall/, and it runs in FP32.
 A document is `head neutral newline`, then `key : value newline` per record. The reader gets <eot> key :. Positions start at 0 in every pass.
+For short_squad it answers 500 questions one by one at six slots, without padding or a cache. The reader gets <eot> question newline Answer:.
 """
 
 import argparse
 import json
 import os
+import re
+import string
 from pathlib import Path
 
 import numpy as np
 import torch
-from transformers import GPT2LMHeadModel
+from transformers import GPT2LMHeadModel, GPT2TokenizerFast
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKSPACE = Path(os.environ.get("RC_WORKSPACE", ROOT / "workspace"))
@@ -86,13 +89,41 @@ def compare(study, arm, seed, split):
     return 100 * np.concatenate(same).mean(), {K: round(float(100 * np.mean([np.concatenate(v).mean() for v in loads.values()])), 2) for K, loads in right.items()}
 
 
+def official(text):
+    """The normalization of the SQuAD 1.1 evaluation script."""
+    return " ".join(re.sub(r"\b(a|an|the)\b", " ", "".join(c for c in text.lower() if c not in set(string.punctuation))).split())
+
+
+@torch.no_grad()
+def compare_text(study, arm, seed, split, questions=500):
+    """Share of questions with the same answer text, and exact match on them: recomputed, and as saved."""
+    folder, tok = WORKSPACE / "runs" / "recall" / study / "state" / arm / f"seed{seed}", GPT2TokenizerFast.from_pretrained(WORKSPACE / "models" / "gpt2")
+    rows = [json.loads(line) for line in (WORKSPACE / "records" / "recall" / study / f"{split}.jsonl").open()]
+    saved = [json.loads(line) for line in (folder / "eval" / f"{split}.jsonl").open()]
+    model, chosen, same, em, old = OneVector(load_model(folder / "best.pt"), None), np.linspace(0, len(rows) - 1, questions).astype(int), [], [], []
+    ids = lambda *lists: torch.tensor([sum(lists, [])], device=DEVICE)
+    for r, before in ((rows[i], saved[i]) for i in chosen):
+        assert r["id"] == before["id"]
+        memory, answer = model.write(ids(tok(r["document"])["input_ids"], [BOT]), 6, CARRY[arm], {}), []
+        while len(answer) < 32 and tok.eos_token_id not in answer:
+            reader = torch.cat([memory[:, None], model.emb(ids([EOT], tok(r["question"] + "\nAnswer:")["input_ids"], answer))], 1)
+            answer.append(int(model.hf.lm_head(model.norm(model.last(reader))).argmax()))
+        text = tok.decode([t for t in answer if t != tok.eos_token_id]).strip()
+        at = before["budgets"].index(6) if len(before["text"]) > 1 else 0
+        same.append(text == before["text"][at])
+        em.append(any(official(text) == official(a) for a in r["answers"]))
+        old.append(before["em"][at])
+    return 100 * np.mean(same), {"recomputed": round(float(100 * np.mean(em)), 1), "saved": round(float(100 * np.mean(old)), 1)}
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--study", choices=["static", "edits"], required=True)
+    parser.add_argument("--study", choices=["static", "edits", "short_squad"], required=True)
     parser.add_argument("--split", choices=["val", "test"], required=True)
     parser.add_argument("--seed", type=int, required=True)
     args = parser.parse_args()
+    check, kind, what = (compare_text, "jsonl", "exact match") if args.study == "short_squad" else (compare, "npz", "recomputed score by K")
     for arm in CARRY:
-        if (WORKSPACE / "runs" / "recall" / args.study / "state" / arm / f"seed{args.seed}" / "eval" / f"{args.split}.npz").exists():
-            share, score = compare(args.study, arm, args.seed, args.split)
-            print(f"{args.study} {arm:20s} seed {args.seed} {args.split}: {share:.1f}% same answers, recomputed score by K {score}", flush=True)
+        if (WORKSPACE / "runs" / "recall" / args.study / "state" / arm / f"seed{args.seed}" / "eval" / f"{args.split}.{kind}").exists():
+            share, score = check(args.study, arm, args.seed, args.split)
+            print(f"{args.study} {arm:20s} seed {args.seed} {args.split}: {share:.1f}% same answers, {what} {score}", flush=True)
