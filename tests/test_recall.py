@@ -602,3 +602,19 @@ def test_text_is_written_once_and_answered_from_the_query(recall):
         assert np.allclose([t["nll"] for t in together], [a["nll"] for a in alone], atol=2e-3)
         other = evaluate.answer(recall, tok, method, [r | {"answer": "q", "answers": ["q"]} for r in rows], cfg, budgets)
         assert [t["text"] for t in together] == [o["text"] for o in other]
+
+
+def test_text_controls_change_one_thing(recall, monkeypatch):
+    """Saved controls of a text run: another carry at test time equals the arm that has it, and one question per line stays one line."""
+    class Few(Letters):
+        pad_token_id, eos_token_id = PAD, 1
+        __call__ = lambda self, string: {"input_ids": [ord(c) % 57 + 2 for c in string]}
+
+    rows = [{"id": str(i), "article": "A", "paragraph": 0, "place": 0, "answer_tokens": 1, "split": "val", "document": f"Text {i} here.", "question": "who", "answer": "x",
+             "answers": ["x"]} for i in range(4)]
+    monkeypatch.setattr(evaluate, "load_rows", lambda task, split: rows)
+    cfg = {"task": "short_squad", "eval_batch": 4, "eval_columns": 500, "precision": "fp32", "budgets": [1, 2, 6], "extrapolated": [], "primary_budget": 6}
+    got = {arm: evaluate.text_rows(recall, Few(), Method(arm, "state"), cfg, "val") for arm in ("coconut", "residual", "residual_first", "identity")}
+    assert [r["as_residual_nll"][0] for r in got["coconut"]] == pytest.approx([r["nll"][2] for r in got["residual"]], abs=2e-3)
+    assert [r["as_coconut_nll"][0] for r in got["residual_first"]] == pytest.approx([r["nll"][2] for r in got["coconut"]], abs=2e-3)
+    assert "as_coconut_em" not in got["coconut"][0] and not any(k.startswith("as_") for k in got["identity"][0]) and len(got["identity"]) == 4

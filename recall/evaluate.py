@@ -188,13 +188,17 @@ def answer(model, tok, method, rows, cfg, budgets, change=None):
 
 
 def text_rows(model, tok, method, cfg, split):
-    """Predictions for every question of a split, with the memory of another document as a control."""
+    """Predictions for every question of a split, and controls: the memory of another document, another carry at test time."""
     rows, budgets, keep = load_rows(cfg["task"], split), budgets_of(cfg, method), ("id", "article", "paragraph", "place", "answer_tokens")
     kinds = {"": answer(model, tok, method, rows, cfg, budgets)}
     if method.arm not in ("direct", "question_only"):
         kinds["swapped_"] = answer(model, tok, method, rows, cfg, [cfg["primary_budget"]], change=neighbour_memory)
     if method.access == "full" and method.slots:
         kinds["slots_only_"] = answer(model, tok, method, rows, cfg, budgets, change=slots_only)
+    if method.access == "state" and method.arm in CARRY_ARMS:  # the same weights with the carry of C or R
+        for other in ("coconut", "residual"):
+            if other != method.arm:
+                kinds[f"as_{other}_"] = answer(model, tok, replace(method, arm=other), rows, cfg, [cfg["primary_budget"]])
     return [{k: r[k] for k in keep} | {"budgets": budgets} | {name + k: v for name, found in kinds.items() for k, v in found[i].items()}
             for i, r in enumerate(rows)]
 

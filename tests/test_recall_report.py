@@ -158,7 +158,7 @@ def test_text_report(small, reports, tmp_path):  # noqa: F811
     right = {"coconut": [1, 0, 0, 0, 0, 0], "residual": [1, 1, 1, 0, 0, 0], "direct": [1] * 6}
     for (access, arm), slots in {("state", "coconut"): [1, 2, 4, 6], ("state", "residual"): [1, 2, 4, 6], ("full", "direct"): [6]}.items():
         out = runs.folder(runs.load(path), access, arm, 17) / "eval"
-        more = {} if arm == "direct" else {"swapped_em": [0], "swapped_f1": [0.0]}
+        more = {} if arm == "direct" else {"swapped_em": [0], "swapped_f1": [0.0]} | ({"as_residual_em": [1]} if arm == "coconut" else {})
         scored = lambda v: {"budgets": slots, "text": ["x"] * len(slots), "em": [v] * len(slots), "f1": [v / 2] * len(slots), "nll": [1.0] * len(slots)}
         write_rows(out / "test.jsonl", [{k: r[k] for k in ("id", "article", "answer_tokens")} | scored(v) | more for r, v in zip(rows, right[arm])])
         if access == "state":
@@ -168,6 +168,7 @@ def test_text_report(small, reports, tmp_path):  # noqa: F811
     scores = {r["arm"]: r for r in read("scores")}
     assert float(scores["R"]["EM at K=6"]) == 50 and scores["Direct"]["EM at K=6"] == "100.0" and scores["Direct"]["EM at K=1"] == ""
     assert float(scores["R"]["EM, answers of 1-3 tokens"]) == pytest.approx(200 / 3) and float(scores["R"]["EM, longer answers"]) == pytest.approx(100 / 3)
+    assert (scores["C"]["EM, run with the rule of R"], scores["R"]["EM, run with the rule of R"], scores["R"]["EM with the memory of another document"]) == ("100.0", "", "0.0")
     found = only(read("contrasts"), access="state", difference="R − C", score="EM", K="6")
     assert float(found["points"]) == pytest.approx(100 / 3) and (found["questions where first is better"], found["questions"]) == ("2", "6")
     several = only(read("several_questions"), arm="R")

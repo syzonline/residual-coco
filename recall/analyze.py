@@ -439,7 +439,8 @@ def text_tables(study):
         row = name | {f"EM at K={K}": float(get(K).mean() * 100) if K in steps else None for K in budgets}
         row |= {"95% CI": f"[{top['low']:.1f}, {top['high']:.1f}]", "per seed": " / ".join(f"{v:.1f}" for v in top["per_seed"]), f"F1 at K={K0}": cell(soft),
                 "EM, answers of 1-3 tokens": float(get(K0)[study.short].mean() * 100), "EM, longer answers": float(get(K0)[~study.short].mean() * 100)}
-        for key, label in (("swapped_em", "EM with the memory of another document"), ("slots_only_em", "EM, same writer, reader sees the slots only")):
+        for key, label in (("as_coconut_em", "EM, run with the rule of C"), ("as_residual_em", "EM, run with the rule of R"),
+                           ("swapped_em", "EM with the memory of another document"), ("slots_only_em", "EM, same writer, reader sees the slots only")):
             row[label] = float(get(K0, key).mean() * 100) if key in study.data[access, arm, seeds[0]][0] else None
         out["scores"].append(row)
         em = get(K0)
@@ -557,7 +558,7 @@ def static_figure(study, tables, path):
             level = tables["recall"][[(r["access"], r["arm"]) for r in tables["recall"]].index(("state", "Identity"))][f"K={K0}"]
             axes[1].axhline(level, color=look[arm]["color"], linewidth=1.5, linestyle=look[arm]["linestyle"])
     axes[0].plot(range(len(loads)), [100 / n for n in loads], color=MUTED, linewidth=1, linestyle=(0, (1, 3)))
-    axes[0].annotate("one record kept", (len(loads) - 1, 100 / loads[-1]), xytext=(-4, 9), textcoords="offset points", ha="right", fontsize=7.5, color=MUTED)
+    axes[0].annotate("one record kept", (1, 100 / loads[1]), xytext=(-6, -4), textcoords="offset points", ha="right", fontsize=7.5, color=MUTED)
     axes[0].set(title=f"One-vector memory, K={K0}", xticks=range(len(loads)), xticklabels=loads, xlabel="Records in the document (N)", ylabel="Recall, %", ylim=(0, 103))
     axes[1].set(title=f"The same by slots, mean over N={', '.join(map(str, study.cfg['primary_loads']))}", xticks=budgets, xlabel="Slots before the query (K)")
     order, labels = [a for a in ("state", "slot_kv", "vectors", "full") if any(study.seeds(c) for c in study.cells if c[0] == a)], []
@@ -649,7 +650,8 @@ NOTES = {  # table: (heading, how to read it)
     "errors": ("What the wrong answers are", "Percent of all answers."),
     "controls": ("Control worlds", "Worlds of the same length. The question never says whether its key was edited."),
     "forced": ("One coefficient changed at the event", "Same weights and same state before the event. The carry of this one transition is forced to 0 (as C) or 1 (as R), and everything after it is recomputed."),
-    "scores": ("Scores by arm", "Exact match after SQuAD normalization, best over the references. K is the number of slots before the question."),
+    "scores": ("Scores by arm", "Exact match after SQuAD normalization, best over the references. K is the number of slots before the question. `Run with the rule "
+               "of` keeps the trained weights and changes only the carry at test time."),
     "pairs": ("The same question under original and edited evidence, K={K}", ""),
     "pair_contrasts": ("Differences on the pairs", ""),
     "several_questions": ("Documents with several questions, K={K}", "All questions are read from one memory, and their answers differ."),
