@@ -109,6 +109,7 @@ def main():
 
         model.eval()
         result = {"epoch": epoch + 1, **validate(model, tok, method, cfg)}
+        torch.cuda.empty_cache()  # validation needs more memory than training, and other runs may share the card
         log.write(json.dumps(result) + "\n")
         print(json.dumps(result), flush=True)
         best = None
