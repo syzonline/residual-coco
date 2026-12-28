@@ -68,15 +68,18 @@ def fit(cfg, seed, out):
     model.train()
     for update in range(1, start["updates"] + 1):
         n = loads[-1] if rng.random() < 0.5 else int(rng.choice(loads))  # the newest load gets half of the batches or more
-        batch = collate([draw(rng, pools, keys[:size], values, n) for _ in range(start["batch_size"])], markers, tok.pad_token_id, DEVICE)
-        with autocast(cfg):
-            loss = model(METHOD, batch, 1) / start["batch_size"]
-        loss.backward()
+        episodes, loss = [draw(rng, pools, keys[:size], values, n) for _ in range(start["batch_size"])], 0.0
+        for at in range(0, len(episodes), cfg["micro_batch"]):
+            batch = collate(episodes[at : at + cfg["micro_batch"]], markers, tok.pad_token_id, DEVICE)
+            with autocast(cfg):
+                part = model(METHOD, batch, 1) / len(episodes)
+            part.backward()
+            loss += part.item()
         torch.nn.utils.clip_grad_norm_(params, cfg["grad_clip"])
         optimizer.step()
         scheduler.step()
         optimizer.zero_grad(set_to_none=True)
-        recent.setdefault(n, deque(maxlen=RECENT)).append(loss.item())
+        recent.setdefault(n, deque(maxlen=RECENT)).append(loss)
         level = {m: float(np.mean(recent[m])) for m in loads if m in recent}
         entry = {"update": update, "keys": size, "loads": list(loads), "loss": {m: round(v, 3) for m, v in level.items()}}
         if update % 50 == 0:
