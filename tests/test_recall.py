@@ -1,5 +1,6 @@
 """Information flow of the restricted-recall study on a tiny GPT-2: what each reader can see, positions, padding, edits, scoring."""
 
+import csv
 import inspect
 import json
 import sys
@@ -13,7 +14,7 @@ from torch.testing import assert_close
 from transformers import GPT2Config, GPT2LMHeadModel
 
 from backbone import GPT2Backbone
-from recall import analyze, data, evaluate, runs, text, train, warmup
+from recall import analyze, data, evaluate, parts, runs, text, train, warmup
 from recall.data import Episode, Query, collate, edit_episode, static_episode
 from recall.model import ACCESS, CARRY_ARMS, Method, RecallModel, map_cache
 from rollout import LatentReasoner
@@ -43,6 +44,11 @@ def logits(model, method, batch, K, **options):
     memory = model.write(method, **batch["write"], budgets=(K,), **options)[K]
     h, _ = model.read(memory.take(batch["owner"]), batch["suffix"], batch["suffix_mask"])
     return model.backbone.lm_head(h)
+
+
+def read_csv(path):
+    with open(path, newline="") as f:
+        return list(csv.DictReader(f))
 
 
 def runs_of(model, monkeypatch):
@@ -575,6 +581,40 @@ def test_mean_updates_leave_only_the_carry(recall, arm, alphas):
     assert all(torch.equal(a, b) for a, b in zip(late[:4], own[:4])) and not torch.allclose(late[4], own[4])
     with pytest.raises(AssertionError):
         recall.write(Method(arm, "full"), **collate(episodes(), MARKERS, PAD)["write"], shared=(1,))
+
+
+@pytest.mark.parametrize("arm", ["coconut", "residual", "residual_step_decay"])
+def test_parts_add_up_to_the_next_state(recall, arm):
+    method, (s, _) = Method(arm, "state"), torch.randn(2, 5, recall.backbone.hf.config.n_embd)
+    states = recall.strict_states(s, method, {}, 6, trace=(trace := []))
+    for t, (before, x, z, after) in enumerate(trace, 1):
+        passed, update = parts.split_step(recall, method.rule, before, t)
+        alpha, p = {"coconut": 0, "residual": 1, "residual_step_decay": 0.5 ** (t - 1)}[arm], recall.backbone.hf.transformer.wpe.weight[0]
+        assert_close(passed, alpha * before + (1 - alpha) * (x + p))
+        assert_close(update, z - x - p, rtol=1e-4, atol=1e-5)
+        assert_close(passed + update, states[t], rtol=1e-4, atol=1e-5)
+
+
+def test_parts_match_the_saved_answers(small, tmp_path):
+    run, config = small
+    path = config("parts", "static")
+    for arm in ("coconut", "residual"):
+        run(train, path, "state", arm)
+        run(evaluate, path, "state", arm, "--split", "val")
+    run(parts, path, None, None, "--split", "val")
+    rows = {(r["arm"], r["averaged over documents"]): r for r in read_csv(runs.report_dir(runs.load(path), "val") / "parts.csv")}
+    assert len(rows) == 6  # the third rule was not trained
+    held_out = data.load_rows("static", "val")
+    gold, loads = np.array([r["values"][r["queries"][0]] for r in held_out]), np.array([r["load"] for r in held_out])
+    for arm, short in (("coconut", "C"), ("residual", "R")):
+        saved = np.load(runs.folder(runs.load(path), "state", arm, 17) / "eval" / "val.npz")
+        for name, averaged in (("uncued", "nothing"), ("shared", "the update")):  # for R both programs replace the same update
+            if short == "R" or name == "uncued":
+                for b, K in enumerate((1, 2, 4, 6)):
+                    right = saved[f"{name}.pred"][:, 0, b] == gold
+                    assert float(rows[short, averaged][f"K={K}"]) == pytest.approx(100 * np.mean([right[loads == n].mean() for n in (2, 4)]), abs=1e-3)
+    sizes = read_csv(runs.report_dir(runs.load(path), "val") / "part_sizes.csv")
+    assert [(r["arm"], r["after slot"]) for r in sizes] == [(a, str(t)) for a in "CR" for t in range(1, 6)]
 
 
 def test_motion_by_hand():

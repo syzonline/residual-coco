@@ -50,6 +50,7 @@ bash scripts/run_recall.sh prepare-text                              # downloads
 GPUS=0 SEEDS="17" bash scripts/run_recall.sh text
 GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh confirm           # the core arms at every seed, then the test set
 GPUS=0 SEEDS="17" STUDIES="static_k2 static_k6 static_long static_own" bash scripts/run_recall.sh test   # other finished runs on the test set
+GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh parts             # delayed recall: what a slot passes on and what it adds
 SEEDS="17" bash scripts/run_recall.sh costs                          # time and memory of single documents, on an idle GPU
 bash scripts/run_recall.sh report                                    # tables and figures from saved predictions, no GPU
 python scripts/check_recall.py --study static --split test --seed 17 # recompute saved answers with a second implementation
@@ -179,7 +180,7 @@ Two recipe settings came out of the search and apply to every arm of a config: `
 | `rollout.py` | Update functions, the latent loop, loss and greedy decoding. The only recurrence in the project |
 | `data.py` | Preparation, serialization, masks, scoring |
 | `train.py`, `evaluate.py`, `diagnostics.py` | Curriculum, predictions, mechanism probes |
-| `recall/` | The restricted-recall study: `data.py` and `text.py` (tasks), `model.py` (write and read paths), `warmup.py`, `train.py`, `evaluate.py`, `analyze.py` |
+| `recall/` | The restricted-recall study: `data.py` and `text.py` (tasks), `model.py` (write and read paths), `warmup.py`, `train.py`, `evaluate.py`, `parts.py`, `analyze.py` |
 | `analyze_step_decay.py`, `analyze.py` | Reports of study 1 and the earlier study |
 | `checkpoints.py`, `config.py` | Model building and saving, run compatibility, paths and configs |
 | `tests/` | Correctness checks and one tiny run from training to the report |

@@ -112,6 +112,10 @@ Queued before any test score was opened.
 warm-up, two records with two possible keys, in 6,000 updates. R left it before update 550. To see whether that is chance, both warm-ups are repeated at the other two seeds. C is stopped
 after 2,000 updates, R once it knows all keys. No main training follows, so these runs have no scores.
 
+**11. What a slot passes on and what it adds. Added for the explanation, after the validation scores of all three seeds, before any test score was opened.** Every next state is the sum
+of a part that is passed on and an update. In C the first one is only the normalized input of the slot. [recall/parts.py](../../recall/parts.py) measures both and replaces one of them at a
+time by its mean over the documents, in the finished models of delayed recall. No prediction was made.
+
 ### What the start can do before any transition is trained
 
 The start was trained with one slot, where all rules are the same model. These are its scores with more slots, on validation, target question only, mean over N=2, 4, 8, 16, in percent:

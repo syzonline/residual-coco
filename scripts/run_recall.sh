@@ -11,6 +11,7 @@
 #   GPUS=0 SEEDS="17" bash scripts/run_recall.sh text                # the three SQuAD variants
 #   GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh confirm       # the core arms at every seed, then the test set
 #   GPUS=0 SEEDS="17" bash scripts/run_recall.sh test                # every finished run of STUDIES on the test set
+#   GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh parts         # delayed recall: what a slot passes on and what it adds
 #   SEEDS="17" bash scripts/run_recall.sh costs                      # time and memory of single documents, on a GPU that does nothing else
 #   bash scripts/run_recall.sh report                                # tables and figures from saved predictions, no training
 # Four runs fit side by side on one card: GPUS=0,0,0,0. STUDIES="static edits" limits confirm, test and costs to some studies.
@@ -71,6 +72,7 @@ case ${1:-} in
     for seed in $SEEDS; do for study in $STUDIES; do cells "$study" core | score "$study" "$seed" test; done; done | python scripts/pool.py ;;
   test) for seed in $SEEDS; do for study in $STUDIES; do cells "$study" arms | score "$study" "$seed" test; done; done | python scripts/pool.py ;;
   costs) for seed in $SEEDS; do for study in $STUDIES; do cells "$study" arms | score "$study" "$seed" cost; done; done | bash -e ;;
+  parts) for split in val test; do echo "python -m recall.parts --split $split --seeds $SEEDS"; done | python scripts/pool.py ;;
   report) python -m recall.analyze && python -m recall.analyze --split test --overview ;;
-  *) sed -n '2,16p' "$0"; exit 1 ;;
+  *) sed -n '2,17p' "$0"; exit 1 ;;
 esac
