@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import os
+from pathlib import Path
 
 import torch
 
@@ -31,6 +33,13 @@ def study(cfg):
 def folder(cfg, access, arm, seed):
     """Access is part of the path, so a checkpoint is never read under another access condition by accident."""
     return RUNS / "recall" / study(cfg) / access / arm / f"seed{seed}"
+
+
+def resume_files(out):
+    """Where the state of an unfinished run may be, the place for new ones last. It is three times as large as the weights and exists twice while it
+    is saved, so RC_SCRATCH can name a folder on another disk."""
+    scratch = os.environ.get("RC_SCRATCH")
+    return [out / "resume.pt"] + ([Path(scratch) / out.relative_to(RUNS) / "resume.pt"] if scratch else [])
 
 
 def start_folder(seed, arm=None):

@@ -484,6 +484,34 @@ def test_train_resume_reload_and_score(small, monkeypatch, capsys):
     assert np.isnan(moved[:, -1, [1, 2, 4]]).all() and np.isnan(moved[:, -2, 2]).all()
 
 
+def test_the_state_for_resuming_can_live_on_another_disk(small, monkeypatch, tmp_path, capsys):
+    run, config = small
+    path, order = config("scratch", "edits", "[6]", "[]", "[4]"), train.epoch_order
+    out, scratch = runs.folder(runs.load(path), "state", "residual", 17), tmp_path / "scratch"
+    there = scratch / "recall" / "scratch" / "state" / "residual" / "seed17" / "resume.pt"
+
+    def interrupt(n, seed, stage, epoch):
+        if epoch == 1:
+            raise KeyboardInterrupt
+        return order(n, seed, stage, epoch)
+
+    for place in (None, scratch):  # an old state in the run's own folder is still found after the setting has changed
+        monkeypatch.setenv("RC_SCRATCH", str(scratch)) if place else monkeypatch.delenv("RC_SCRATCH", raising=False)
+        monkeypatch.setattr(train, "epoch_order", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            run(train, path, "state", "residual")
+        assert (out / "resume.pt").exists() and not there.exists()
+    (out / "resume.pt").unlink()
+    with pytest.raises(KeyboardInterrupt):
+        run(train, path, "state", "residual")
+    assert there.exists() and not (out / "resume.pt").exists() and (out / "best.pt").exists()
+    monkeypatch.setattr(train, "epoch_order", order)
+    capsys.readouterr()
+    run(train, path, "state", "residual")
+    assert "resuming after epoch 1" in capsys.readouterr().out and (out / "selection.json").exists()
+    assert not there.exists() and not (out / "resume.pt").exists() and not list(tmp_path.rglob("*.tmp"))
+
+
 @pytest.mark.parametrize("access, arm", [("slot_kv", "gist"), ("vectors", "rmt"), ("full", "coconut"), ("full", "question_only"), ("state", "identity")])
 def test_every_kind_of_memory_trains_and_scores(small, access, arm):
     run, config = small

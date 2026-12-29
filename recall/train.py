@@ -19,7 +19,7 @@ from data import epoch_order
 from recall.data import collate
 from recall.evaluate import training_episodes, validate
 from recall.model import ACCESS
-from recall.runs import build, check_same, facts, folder, load, load_start, method_of, save
+from recall.runs import build, check_same, facts, folder, load, load_start, method_of, resume_files, save
 from train import lr_factor
 
 
@@ -73,8 +73,10 @@ def main():
     optimizer = torch.optim.AdamW(params, lr=cfg["lr"], weight_decay=cfg["weight_decay"], fused=DEVICE == "cuda")
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda step: lr_factor(step, total, cfg["warmup_frac"], "none"))
     progress = {"epochs": [], "train_seconds": 0.0}
-    if (out / "resume.pt").exists():
-        saved = torch.load(out / "resume.pt", map_location=DEVICE, weights_only=True)
+    states = resume_files(out)
+    states[-1].parent.mkdir(parents=True, exist_ok=True)
+    for path in [p for p in states if p.exists()][-1:]:
+        saved = torch.load(path, map_location=DEVICE, weights_only=True)
         model.load_state_dict(saved["model"], strict=False)
         optimizer.load_state_dict(saved["optimizer"])
         scheduler.load_state_dict(saved["scheduler"])
@@ -120,7 +122,7 @@ def main():
             save(out / "best.pt", {n: p.cpu() for n, p in weights.items()})
         progress["epochs"].append(result)
         if epoch + 1 < cfg["epochs"]:
-            save(out / "resume.pt", {"model": weights, "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(), "progress": progress})
+            save(states[-1], {"model": weights, "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(), "progress": progress})
 
     best = None
     for result in progress["epochs"]:
@@ -129,7 +131,8 @@ def main():
     done = {"selected": best, "updates": total, "episodes": len(episodes), "peak_memory_gb": peak, **progress}
     load_weights(model, out / "best.pt")  # the file must be readable before the run counts as finished
     (out / "selection.json").write_text(json.dumps(done, indent=2))
-    (out / "resume.pt").unlink(missing_ok=True)
+    for path in states:
+        path.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

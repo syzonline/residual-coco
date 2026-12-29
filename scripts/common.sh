@@ -1,6 +1,7 @@
 # Shared by the run scripts. Every step is resumable: rerun the same script after an interruption.
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 [ -d .venv ] && source .venv/bin/activate
+[ -f "${RC_WORKSPACE:-workspace}/env.sh" ] && source "${RC_WORKSPACE:-workspace}/env.sh"   # settings of this machine, for example RC_SCRATCH
 
 seeds_of() { python -c "from config import load_config; print(*load_config('$1')['seeds'])"; }
 

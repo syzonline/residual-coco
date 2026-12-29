@@ -157,7 +157,8 @@ Python 3.10 to 3.12, a CUDA GPU, `git` and `wget`. GPUs older than Ampere have n
 | `results/<config>/<split>/` | reports, tables, figures, compressed predictions | yes |
 
 `/yuntao229/{CodeBases,Models,Datasets}` are searched before the workspace and never written to. Override any root with `RC_CODEBASES`, `RC_MODELS` or
-`RC_DATASETS`, and move the whole workspace with `RC_WORKSPACE`.
+`RC_DATASETS`, and move the whole workspace with `RC_WORKSPACE`. A recall run in training also keeps a state for resuming, 1.5 GB for GPT-2 and twice that
+while it is saved. `RC_SCRATCH=<folder>` puts it on another disk. The scripts read such settings from `workspace/env.sh` if that file exists.
 
 ## Earlier study
 
