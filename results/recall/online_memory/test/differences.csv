@@ -1,0 +1,289 @@
+benchmark,subset,score,units,dialogues,R minus,seeds,mean,low,high,seed 17,seed 29,seed 43
+MultiWOZ 2.4,all user turns,JGA,7372,1000,C,3,3.0928,2.3415,3.8434,2.6587,2.4145,4.2051
+MultiWOZ 2.4,all user turns,JGA,7372,1000,RMT-1,3,3.6535,2.8476,4.4857,3.1606,3.1742,4.6256
+MultiWOZ 2.4,all user turns,JGA,7372,1000,Gated blend,3,-0.8229,-1.5168,-0.1206,-0.6918,-0.8817,-0.8953
+MultiWOZ 2.4,all user turns,JGA,7372,1000,Fixed blend,3,1.7182,1.0171,2.416,1.3972,2.8893,0.8681
+MultiWOZ 2.4,all user turns,filled fields,7262,1000,C,3,2.3802,1.9956,2.7712,1.3942,2.0823,3.6641
+MultiWOZ 2.4,all user turns,filled fields,7262,1000,RMT-1,3,2.1256,1.7091,2.5418,2.5934,1.5397,2.2437
+MultiWOZ 2.4,all user turns,filled fields,7262,1000,Gated blend,3,-1.1244,-1.4507,-0.7908,-0.7991,-0.9523,-1.6217
+MultiWOZ 2.4,all user turns,filled fields,7262,1000,Fixed blend,3,1.1988,0.8629,1.541,1.427,2.4422,-0.2727
+MultiWOZ 2.4,all user turns,empty fields,7372,1000,C,3,0.3834,0.3074,0.4586,0.7631,0.2915,0.0958
+MultiWOZ 2.4,all user turns,empty fields,7372,1000,RMT-1,3,0.6293,0.5446,0.7158,0.3304,0.7319,0.8255
+MultiWOZ 2.4,all user turns,empty fields,7372,1000,Gated blend,3,-0.0023,-0.061,0.0567,-0.0832,-0.1307,0.2072
+MultiWOZ 2.4,all user turns,empty fields,7372,1000,Fixed blend,3,0.1124,0.0463,0.1772,0.0629,-0.0306,0.305
+MultiWOZ 2.4,qualifying,JGA,3476,987,C,3,2.9248,1.9825,3.8664,2.618,1.5823,4.5742
+MultiWOZ 2.4,qualifying,JGA,3476,987,RMT-1,3,3.4043,2.3755,4.4489,3.9701,2.1577,4.0852
+MultiWOZ 2.4,qualifying,JGA,3476,987,Gated blend,3,-0.9494,-1.8243,-0.0864,-0.0863,-1.5823,-1.1795
+MultiWOZ 2.4,qualifying,JGA,3476,987,Fixed blend,3,1.6974,0.769,2.6022,2.3878,2.8769,-0.1726
+MultiWOZ 2.4,qualifying,kept fields,3476,987,C,3,2.2895,1.8217,2.7629,1.4064,2.2289,3.2332
+MultiWOZ 2.4,qualifying,kept fields,3476,987,RMT-1,3,2.1759,1.6834,2.6711,2.5037,1.4353,2.5888
+MultiWOZ 2.4,qualifying,kept fields,3476,987,Gated blend,3,-0.5004,-0.8968,-0.0891,-0.5574,-0.098,-0.8457
+MultiWOZ 2.4,qualifying,kept fields,3476,987,Fixed blend,3,0.9386,0.5232,1.3567,1.7123,1.516,-0.4125
+MultiWOZ 2.4,qualifying,new fields,3476,987,C,3,-0.6847,-1.5145,0.1719,-1.6527,-2.7992,2.3979
+MultiWOZ 2.4,qualifying,new fields,3476,987,RMT-1,3,-0.9951,-1.8756,-0.1018,0.8121,-2.2387,-1.5588
+MultiWOZ 2.4,qualifying,new fields,3476,987,Gated blend,3,-2.5404,-3.329,-1.7467,-0.7492,-2.3885,-4.4836
+MultiWOZ 2.4,qualifying,new fields,3476,987,Fixed blend,3,0.825,0.0787,1.5925,1.4849,4.0751,-3.085
+MultiWOZ 2.4,a value changes,changed fields,439,324,C,3,-5.6948,-8.1169,-3.2466,-4.8975,-8.0866,-4.1002
+MultiWOZ 2.4,a value changes,changed fields,439,324,RMT-1,3,-4.9355,-7.7692,-2.0691,-3.4169,-7.2893,-4.1002
+MultiWOZ 2.4,a value changes,changed fields,439,324,Gated blend,3,-7.7069,-10.2899,-5.0793,-4.7836,-9.9089,-8.4282
+MultiWOZ 2.4,a value changes,changed fields,439,324,Fixed blend,3,-3.5687,-5.9441,-1.1988,-0.9112,-6.7198,-3.0752
+MultiWOZ 2.4,user turn 1,JGA,1000,1000,C,3,0.4667,-0.4667,1.4,-0.4,-0.6,2.4
+MultiWOZ 2.4,user turn 1,JGA,1000,1000,RMT-1,3,0.3667,-0.7,1.4333,-1.2,-0.7,3.0
+MultiWOZ 2.4,user turn 1,JGA,1000,1000,Gated blend,3,-1.0333,-1.8667,-0.1667,-1.5,-1.0,-0.6
+MultiWOZ 2.4,user turn 1,JGA,1000,1000,Fixed blend,3,0.4667,-0.4333,1.3667,-0.5,2.2,-0.3
+MultiWOZ 2.4,user turn 2-3,JGA,1991,1000,C,3,1.1217,-0.1011,2.3248,0.5525,-0.6529,3.4656
+MultiWOZ 2.4,user turn 2-3,JGA,1991,1000,RMT-1,3,1.7077,0.4177,3.0319,2.1597,-0.3014,3.2647
+MultiWOZ 2.4,user turn 2-3,JGA,1991,1000,Gated blend,3,-0.7701,-1.8938,0.4026,-1.8584,-1.1552,0.7032
+MultiWOZ 2.4,user turn 2-3,JGA,1991,1000,Fixed blend,3,1.3728,0.2178,2.523,1.7579,2.9131,-0.5525
+MultiWOZ 2.4,user turn 4-6,JGA,2608,944,C,3,4.729,3.3799,6.0875,4.4095,4.4479,5.3298
+MultiWOZ 2.4,user turn 4-6,JGA,2608,944,RMT-1,3,5.7515,4.3412,7.1657,4.8696,6.0583,6.3267
+MultiWOZ 2.4,user turn 4-6,JGA,2608,944,Gated blend,3,-0.8436,-2.0295,0.3464,0.2301,-0.4601,-2.3006
+MultiWOZ 2.4,user turn 4-6,JGA,2608,944,Fixed blend,3,2.5562,1.3775,3.7317,2.0322,3.5276,2.1089
+MultiWOZ 2.4,user turn 7-10,JGA,1598,670,C,3,4.7559,3.6295,5.9659,4.5682,5.0688,4.6308
+MultiWOZ 2.4,user turn 7-10,JGA,1598,670,RMT-1,3,4.9645,3.7326,6.2709,4.5682,5.5069,4.8185
+MultiWOZ 2.4,user turn 7-10,JGA,1598,670,Gated blend,3,-0.6675,-1.7786,0.4417,-0.1252,-0.9387,-0.9387
+MultiWOZ 2.4,user turn 7-10,JGA,1598,670,Fixed blend,3,1.7522,0.6192,2.8865,1.3767,2.5657,1.3141
+MultiWOZ 2.4,user turn 11+,JGA,175,95,C,3,0.9524,-0.2347,2.8698,0.5714,0.0,2.2857
+MultiWOZ 2.4,user turn 11+,JGA,175,95,RMT-1,3,1.3333,0.1736,3.2816,1.1429,0.5714,2.2857
+MultiWOZ 2.4,user turn 11+,JGA,175,95,Gated blend,3,-1.3333,-4.6569,1.5328,-1.7143,-2.8571,0.5714
+MultiWOZ 2.4,user turn 11+,JGA,175,95,Fixed blend,3,0.0,-2.5381,2.4944,-1.1429,0.0,1.1429
+MultiWOZ 2.4,value set 0 writes ago,single filled fields,8568,1000,C,3,-0.5408,-1.1304,0.0589,-0.957,-2.416,1.7507
+MultiWOZ 2.4,value set 0 writes ago,single filled fields,8568,1000,RMT-1,3,-0.5641,-1.199,0.0706,1.1555,-1.7857,-1.0621
+MultiWOZ 2.4,value set 0 writes ago,single filled fields,8568,1000,Gated blend,3,-2.486,-3.0292,-1.9301,-1.0854,-2.6961,-3.6765
+MultiWOZ 2.4,value set 0 writes ago,single filled fields,8568,1000,Fixed blend,3,0.4474,-0.0785,0.9793,0.887,2.7428,-2.2876
+MultiWOZ 2.4,value set 1 writes ago,single filled fields,8185,1000,C,3,0.7453,0.1973,1.2929,0.4154,-0.5376,2.358
+MultiWOZ 2.4,value set 1 writes ago,single filled fields,8185,1000,RMT-1,3,1.3154,0.7474,1.8862,2.3824,0.11,1.4539
+MultiWOZ 2.4,value set 1 writes ago,single filled fields,8185,1000,Gated blend,3,-1.0711,-1.5593,-0.5811,-0.171,-1.3561,-1.686
+MultiWOZ 2.4,value set 1 writes ago,single filled fields,8185,1000,Fixed blend,3,0.5294,0.0403,1.0255,1.2095,1.7227,-1.3439
+MultiWOZ 2.4,value set 2 writes ago,single filled fields,7060,991,C,3,2.0019,1.4399,2.5623,1.7139,1.3314,2.9603
+MultiWOZ 2.4,value set 2 writes ago,single filled fields,7060,991,RMT-1,3,2.4127,1.8177,3.0181,3.3853,1.5439,2.3088
+MultiWOZ 2.4,value set 2 writes ago,single filled fields,7060,991,Gated blend,3,-0.6657,-1.1878,-0.1565,-0.3683,-0.4533,-1.1756
+MultiWOZ 2.4,value set 2 writes ago,single filled fields,7060,991,Fixed blend,3,0.9018,0.3996,1.405,1.7705,1.5864,-0.6516
+MultiWOZ 2.4,value set 3-4 writes ago,single filled fields,10097,938,C,3,4.4172,3.8227,5.0269,2.7929,5.0708,5.3877
+MultiWOZ 2.4,value set 3-4 writes ago,single filled fields,10097,938,RMT-1,3,4.3742,3.7041,5.0504,4.2785,4.4271,4.4172
+MultiWOZ 2.4,value set 3-4 writes ago,single filled fields,10097,938,Gated blend,3,-0.8088,-1.3266,-0.2928,-1.0399,-0.307,-1.0795
+MultiWOZ 2.4,value set 3-4 writes ago,single filled fields,10097,938,Fixed blend,3,1.7662,1.2354,2.3027,2.6344,2.2086,0.4556
+MultiWOZ 2.4,value set 5-7 writes ago,single filled fields,6863,775,C,3,8.8008,7.7676,9.8324,5.9304,10.8699,9.6022
+MultiWOZ 2.4,value set 5-7 writes ago,single filled fields,6863,775,RMT-1,3,7.538,6.4397,8.6353,6.1781,8.3928,8.0431
+MultiWOZ 2.4,value set 5-7 writes ago,single filled fields,6863,775,Gated blend,3,-1.7971,-2.6314,-0.9626,-2.7248,-1.6028,-1.0637
+MultiWOZ 2.4,value set 5-7 writes ago,single filled fields,6863,775,Fixed blend,3,3.3853,2.5326,4.2235,2.885,4.3567,2.9142
+MultiWOZ 2.4,value set 8+ writes ago,single filled fields,1559,271,C,3,14.0047,11.3465,16.6564,11.61,15.8435,14.5606
+MultiWOZ 2.4,value set 8+ writes ago,single filled fields,1559,271,RMT-1,3,12.6149,9.9589,15.3442,12.6363,13.2136,11.9949
+MultiWOZ 2.4,value set 8+ writes ago,single filled fields,1559,271,Gated blend,3,-4.7466,-7.4129,-1.9961,-4.9391,-4.6183,-4.6825
+MultiWOZ 2.4,value set 8+ writes ago,single filled fields,1559,271,Fixed blend,3,5.3239,2.9174,7.602,4.6825,6.7351,4.5542
+MultiWOZ 2.4,answers to kept fields,the right value,33764,1000,C,3,4.3557,3.8552,4.8497,3.0358,4.6055,5.4259
+MultiWOZ 2.4,answers to kept fields,the right value,33764,1000,RMT-1,3,4.2461,3.7071,4.7863,4.4041,3.9895,4.3449
+MultiWOZ 2.4,answers to kept fields,the right value,33764,1000,Gated blend,3,-1.2252,-1.6621,-0.7951,-1.2113,-1.0544,-1.4098
+MultiWOZ 2.4,answers to kept fields,the right value,33764,1000,Fixed blend,3,1.779,1.3469,2.215,2.2539,2.6063,0.4768
+MultiWOZ 2.4,answers to kept fields,an earlier value,33764,1000,C,3,0.236,0.1222,0.3504,0.1422,0.2991,0.2666
+MultiWOZ 2.4,answers to kept fields,an earlier value,33764,1000,RMT-1,3,0.2211,0.1115,0.3297,0.1362,0.3673,0.1599
+MultiWOZ 2.4,answers to kept fields,an earlier value,33764,1000,Gated blend,3,0.2231,0.1038,0.3449,0.1125,0.3969,0.1599
+MultiWOZ 2.4,answers to kept fields,an earlier value,33764,1000,Fixed blend,3,0.152,0.0565,0.248,0.0622,0.2932,0.1007
+MultiWOZ 2.4,answers to kept fields,nothing,33764,1000,C,3,-1.2814,-1.7113,-0.8344,1.4157,-1.783,-3.4771
+MultiWOZ 2.4,answers to kept fields,nothing,33764,1000,RMT-1,3,0.4689,0.0257,0.9116,-0.9418,1.1166,1.2321
+MultiWOZ 2.4,answers to kept fields,nothing,33764,1000,Gated blend,3,0.8322,0.4649,1.2063,0.8826,0.0652,1.549
+MultiWOZ 2.4,answers to kept fields,nothing,33764,1000,Fixed blend,3,-0.8826,-1.2533,-0.5184,-0.8826,-2.71,0.9448
+MultiWOZ 2.4,answers to kept fields,something else,33764,1000,C,3,-3.3102,-3.7048,-2.9114,-4.5937,-3.1217,-2.2154
+MultiWOZ 2.4,answers to kept fields,something else,33764,1000,RMT-1,3,-4.9362,-5.3523,-4.5162,-3.5985,-5.4733,-5.7369
+MultiWOZ 2.4,answers to kept fields,something else,33764,1000,Gated blend,3,0.1698,-0.1417,0.484,0.2162,0.5923,-0.2991
+MultiWOZ 2.4,answers to kept fields,something else,33764,1000,Fixed blend,3,-1.0485,-1.3527,-0.7275,-1.4335,-0.1896,-1.5223
+MultiWOZ 2.4,answers to new fields,the right value,8078,1000,C,3,-0.2517,-0.841,0.3519,-0.7551,-2.1416,2.1416
+MultiWOZ 2.4,answers to new fields,the right value,8078,1000,RMT-1,3,-0.3136,-0.9464,0.3197,1.4112,-1.4731,-0.8789
+MultiWOZ 2.4,answers to new fields,the right value,8078,1000,Gated blend,3,-2.1788,-2.7161,-1.6395,-0.8666,-2.2902,-3.3795
+MultiWOZ 2.4,answers to new fields,the right value,8078,1000,Fixed blend,3,0.652,0.1085,1.2,0.9284,3.2186,-2.1911
+MultiWOZ 2.4,answers to new fields,nothing,8078,1000,C,3,0.9656,0.3829,1.5398,2.3273,2.9834,-2.414
+MultiWOZ 2.4,answers to new fields,nothing,8078,1000,RMT-1,3,2.1375,1.523,2.7419,-0.099,4.1966,2.3149
+MultiWOZ 2.4,answers to new fields,nothing,8078,1000,Gated blend,3,1.9807,1.4664,2.493,0.9903,1.8074,3.1443
+MultiWOZ 2.4,answers to new fields,nothing,8078,1000,Fixed blend,3,-0.9161,-1.4618,-0.3792,-0.978,-4.3575,2.5873
+MultiWOZ 2.4,answers to new fields,something else,8078,1000,C,3,-0.7139,-1.0798,-0.334,-1.5722,-0.8418,0.2723
+MultiWOZ 2.4,answers to new fields,something else,8078,1000,RMT-1,3,-1.8239,-2.2038,-1.4476,-1.3122,-2.7234,-1.436
+MultiWOZ 2.4,answers to new fields,something else,8078,1000,Gated blend,3,0.1981,-0.1228,0.5255,-0.1238,0.4828,0.2352
+MultiWOZ 2.4,answers to new fields,something else,8078,1000,Fixed blend,3,0.2641,-0.0585,0.5923,0.0495,1.1389,-0.3961
+MultiWOZ 2.4,answers to changed fields,the right value,459,324,C,3,-5.5192,-7.9096,-3.1092,-4.5752,-7.8431,-4.1394
+MultiWOZ 2.4,answers to changed fields,the right value,459,324,RMT-1,3,-4.7204,-7.582,-1.839,-3.268,-6.9717,-3.9216
+MultiWOZ 2.4,answers to changed fields,the right value,459,324,Gated blend,3,-7.6253,-10.167,-5.0594,-4.793,-9.8039,-8.2789
+MultiWOZ 2.4,answers to changed fields,the right value,459,324,Fixed blend,3,-3.4132,-5.7787,-1.0774,-0.8715,-6.3181,-3.0501
+MultiWOZ 2.4,answers to changed fields,an earlier value,459,324,C,3,6.1002,3.5665,8.6189,3.268,9.5861,5.4466
+MultiWOZ 2.4,answers to changed fields,an earlier value,459,324,RMT-1,3,6.3907,3.6568,9.0637,2.8322,9.1503,7.1895
+MultiWOZ 2.4,answers to changed fields,an earlier value,459,324,Gated blend,3,8.061,5.5556,10.6097,4.5752,10.6754,8.9325
+MultiWOZ 2.4,answers to changed fields,an earlier value,459,324,Fixed blend,3,4.0668,1.7325,6.353,0.4357,9.1503,2.6144
+MultiWOZ 2.4,answers to changed fields,nothing,459,324,C,3,0.5084,-0.8177,2.0705,1.0893,0.2179,0.2179
+MultiWOZ 2.4,answers to changed fields,nothing,459,324,RMT-1,3,0.581,-0.4752,1.7058,0.2179,0.6536,0.8715
+MultiWOZ 2.4,answers to changed fields,nothing,459,324,Gated blend,3,-0.5084,-1.7756,0.8421,-1.3072,-0.6536,0.4357
+MultiWOZ 2.4,answers to changed fields,nothing,459,324,Fixed blend,3,-0.2179,-1.3015,0.9123,-0.6536,-1.3072,1.3072
+MultiWOZ 2.4,answers to changed fields,something else,459,324,C,3,-1.0893,-2.5588,0.3569,0.2179,-1.9608,-1.5251
+MultiWOZ 2.4,answers to changed fields,something else,459,324,RMT-1,3,-2.2513,-4.1263,-0.432,0.2179,-2.8322,-4.1394
+MultiWOZ 2.4,answers to changed fields,something else,459,324,Gated blend,3,0.0726,-1.6092,1.7054,1.5251,-0.2179,-1.0893
+MultiWOZ 2.4,answers to changed fields,something else,459,324,Fixed blend,3,-0.4357,-2.0611,1.18,1.0893,-1.5251,-0.8715
+SGD,all user frames,JGA,46116,4201,C,3,1.0703,0.7954,1.3461,0.1158,0.695,2.3999
+SGD,all user frames,JGA,46116,4201,RMT-1,3,1.5717,1.2901,1.8543,0.7964,1.8052,2.1134
+SGD,all user frames,JGA,46116,4201,Gated blend,3,-1.9652,-2.2279,-1.7025,-2.5433,-1.533,-1.8194
+SGD,all user frames,JGA,46116,4201,Fixed blend,3,-1.2487,-1.5202,-0.9779,-1.6855,-1.2079,-0.8527
+SGD,seen services,JGA,11539,2109,C,3,2.7941,2.1569,3.4249,1.2908,3.4519,3.6395
+SGD,seen services,JGA,11539,2109,RMT-1,3,3.6297,2.995,4.2789,1.6038,5.0672,4.2182
+SGD,seen services,JGA,11539,2109,Gated blend,3,-0.7673,-1.3146,-0.2237,-1.8596,0.1747,-0.617
+SGD,seen services,JGA,11539,2109,Fixed blend,3,0.2727,-0.3107,0.8528,-0.4676,0.5659,0.7197
+SGD,unseen services,JGA,34577,3641,C,3,0.495,0.1933,0.8,-0.2763,-0.225,1.9863
+SGD,unseen services,JGA,34577,3641,RMT-1,3,0.8849,0.5859,1.1791,0.5269,0.7167,1.411
+SGD,unseen services,JGA,34577,3641,Gated blend,3,-2.365,-2.6585,-2.0715,-2.7714,-2.1028,-2.2207
+SGD,unseen services,JGA,34577,3641,Fixed blend,3,-1.7564,-2.0472,-1.4653,-2.092,-1.7999,-1.3774
+SGD,all user frames,filled fields,42497,4189,C,3,0.5335,0.3395,0.7274,-0.0542,1.2266,0.4279
+SGD,all user frames,filled fields,42497,4189,RMT-1,3,0.6079,0.4058,0.8094,0.4466,0.9226,0.4546
+SGD,all user frames,filled fields,42497,4189,Gated blend,3,-2.4221,-2.6048,-2.2414,-2.159,-1.7736,-3.3337
+SGD,all user frames,filled fields,42497,4189,Fixed blend,3,-2.0957,-2.2797,-1.9116,-2.2054,-0.8489,-3.2329
+SGD,all user frames,empty fields,37081,4171,C,3,1.4615,1.2033,1.7198,0.9025,0.5489,2.933
+SGD,all user frames,empty fields,37081,4171,RMT-1,3,1.95,1.6813,2.223,1.6537,1.0942,3.102
+SGD,all user frames,empty fields,37081,4171,Gated blend,3,0.5777,0.3389,0.8083,0.1214,-0.3751,1.9869
+SGD,all user frames,empty fields,37081,4171,Fixed blend,3,1.0478,0.8225,1.2736,0.9334,-0.3783,2.5883
+SGD,qualifying,JGA,13511,3971,C,3,0.782,0.3899,1.1716,0.2375,-0.1158,2.2242
+SGD,qualifying,JGA,13511,3971,RMT-1,3,1.1218,0.7344,1.5124,1.0216,0.6747,1.669
+SGD,qualifying,JGA,13511,3971,Gated blend,3,-2.6029,-3.0077,-2.209,-1.814,-2.7051,-3.2896
+SGD,qualifying,JGA,13511,3971,Fixed blend,3,-2.0832,-2.4666,-1.6977,-1.9947,-2.0442,-2.2108
+SGD,qualifying,kept fields,13511,3971,C,3,1.9006,1.5844,2.2116,0.8797,2.9679,1.8543
+SGD,qualifying,kept fields,13511,3971,RMT-1,3,1.8135,1.4997,2.1352,1.5997,2.7002,1.1406
+SGD,qualifying,kept fields,13511,3971,Gated blend,3,-1.9859,-2.2706,-1.6994,-2.2428,-0.9185,-2.7963
+SGD,qualifying,kept fields,13511,3971,Fixed blend,3,-1.2769,-1.5725,-0.9838,-1.0966,-0.0117,-2.7222
+SGD,qualifying,new fields,13511,3971,C,3,-3.0159,-3.3694,-2.6636,-3.0229,-2.9582,-3.0666
+SGD,qualifying,new fields,13511,3971,RMT-1,3,-3.4553,-3.8114,-3.0977,-3.6273,-4.06,-2.6785
+SGD,qualifying,new fields,13511,3971,Gated blend,3,-4.6699,-5.0037,-4.3514,-3.0828,-5.4013,-5.5256
+SGD,qualifying,new fields,13511,3971,Fixed blend,3,-4.5009,-4.8205,-4.1819,-4.9521,-3.0446,-5.5061
+SGD,a value changes,changed fields,2097,1551,C,3,-2.9939,-3.9137,-2.0636,-5.056,-0.4887,-3.4371
+SGD,a value changes,changed fields,2097,1551,RMT-1,3,-3.2137,-4.1287,-2.3127,-3.4612,-2.9977,-3.1822
+SGD,a value changes,changed fields,2097,1551,Gated blend,3,-4.06,-4.9296,-3.2247,-3.4383,-4.0238,-4.7178
+SGD,a value changes,changed fields,2097,1551,Fixed blend,3,-2.3353,-3.1692,-1.5071,-3.8734,-0.3667,-2.7657
+SGD,user turn 1,JGA,4201,4201,C,3,-0.6461,-1.0896,-0.2161,-2.1915,0.3683,-0.1151
+SGD,user turn 1,JGA,4201,4201,RMT-1,3,-0.0018,-0.4375,0.4436,-1.1519,1.0144,0.132
+SGD,user turn 1,JGA,4201,4201,Gated blend,3,-1.1034,-1.5129,-0.6959,-1.925,0.0641,-1.4493
+SGD,user turn 1,JGA,4201,4201,Fixed blend,3,-1.4855,-1.8909,-1.0782,-2.4394,-0.2079,-1.8093
+SGD,user turn 2-3,JGA,9244,4201,C,3,0.2417,-0.251,0.7167,-0.6221,-0.1358,1.4829
+SGD,user turn 2-3,JGA,9244,4201,RMT-1,3,0.9226,0.4232,1.4326,0.4349,1.2063,1.1266
+SGD,user turn 2-3,JGA,9244,4201,Gated blend,3,-2.889,-3.3758,-2.4039,-3.5136,-1.6236,-3.5297
+SGD,user turn 2-3,JGA,9244,4201,Fixed blend,3,-2.4901,-2.9622,-2.031,-3.0503,-1.4308,-2.9892
+SGD,user turn 4-6,JGA,13031,4085,C,3,2.1127,1.6507,2.5798,1.9283,0.8955,3.5143
+SGD,user turn 4-6,JGA,13031,4085,RMT-1,3,2.3792,1.9242,2.8372,2.1179,1.7158,3.304
+SGD,user turn 4-6,JGA,13031,4085,Gated blend,3,-1.9607,-2.4067,-1.5341,-2.0508,-2.0291,-1.8023
+SGD,user turn 4-6,JGA,13031,4085,Fixed blend,3,-1.1544,-1.5948,-0.7132,-0.9463,-1.6286,-0.8882
+SGD,user turn 7-10,JGA,11841,3287,C,3,1.0775,0.5991,1.5778,-0.1279,0.6756,2.6848
+SGD,user turn 7-10,JGA,11841,3287,RMT-1,3,1.6398,1.1567,2.1345,0.6863,2.1488,2.0844
+SGD,user turn 7-10,JGA,11841,3287,Gated blend,3,-1.7335,-2.188,-1.284,-2.5033,-1.6875,-1.0096
+SGD,user turn 7-10,JGA,11841,3287,Fixed blend,3,-0.8678,-1.3241,-0.4101,-1.4286,-1.4351,0.2605
+SGD,user turn 11+,JGA,7799,1800,C,3,1.2241,0.5249,1.9236,-0.4249,1.5502,2.5471
+SGD,user turn 11+,JGA,7799,1800,RMT-1,3,1.7358,1.0277,2.439,0.2331,2.5689,2.4053
+SGD,user turn 11+,JGA,7799,1800,Gated blend,3,-1.6939,-2.3022,-1.08,-2.6096,-1.2222,-1.2499
+SGD,user turn 11+,JGA,7799,1800,Fixed blend,3,-0.3857,-1.0407,0.2731,-1.287,-0.4346,0.5643
+SGD,value set 0 writes ago,single filled fields,35407,4189,C,3,-2.1232,-2.3526,-1.8946,-2.6551,-1.6835,-2.0312
+SGD,value set 0 writes ago,single filled fields,35407,4189,RMT-1,3,-2.2919,-2.5287,-2.0603,-2.586,-2.7082,-1.5814
+SGD,value set 0 writes ago,single filled fields,35407,4189,Gated blend,3,-3.7949,-4.0157,-3.5802,-3.1752,-3.6043,-4.6052
+SGD,value set 0 writes ago,single filled fields,35407,4189,Fixed blend,3,-4.2429,-4.4631,-4.0196,-4.958,-2.5528,-5.2179
+SGD,value set 1 writes ago,single filled fields,32299,4189,C,3,-0.0116,-0.2371,0.2073,-0.092,0.2224,-0.1651
+SGD,value set 1 writes ago,single filled fields,32299,4189,RMT-1,3,0.1003,-0.1255,0.3201,0.0495,0.094,0.1573
+SGD,value set 1 writes ago,single filled fields,32299,4189,Gated blend,3,-2.1844,-2.3955,-1.9707,-1.6208,-2.2571,-2.6752
+SGD,value set 1 writes ago,single filled fields,32299,4189,Fixed blend,3,-2.5049,-2.7178,-2.292,-2.4584,-1.4705,-3.5857
+SGD,value set 2 writes ago,single filled fields,25781,4139,C,3,1.011,0.7525,1.2768,1.191,1.2332,0.6087
+SGD,value set 2 writes ago,single filled fields,25781,4139,RMT-1,3,1.2534,0.9906,1.5231,1.5715,1.3052,0.8835
+SGD,value set 2 writes ago,single filled fields,25781,4139,Gated blend,3,-2.1289,-2.3738,-1.8792,-1.2437,-2.1853,-2.9576
+SGD,value set 2 writes ago,single filled fields,25781,4139,Fixed blend,3,-2.0905,-2.3397,-1.8454,-1.489,-1.6118,-3.1708
+SGD,value set 3-4 writes ago,single filled fields,29523,3854,C,3,2.2076,1.8847,2.5306,2.3102,2.5966,1.716
+SGD,value set 3-4 writes ago,single filled fields,29523,3854,RMT-1,3,2.4671,2.141,2.7944,3.0618,2.7137,1.6258
+SGD,value set 3-4 writes ago,single filled fields,29523,3854,Gated blend,3,-2.4038,-2.6945,-2.1173,-1.7014,-2.056,-3.4541
+SGD,value set 3-4 writes ago,single filled fields,29523,3854,Fixed blend,3,-1.3727,-1.6619,-1.0828,-0.3527,-1.1279,-2.6373
+SGD,value set 5-7 writes ago,single filled fields,17023,2697,C,3,3.7808,3.2782,4.2928,4.2903,5.1887,1.8635
+SGD,value set 5-7 writes ago,single filled fields,17023,2697,RMT-1,3,3.7017,3.1856,4.2186,4.5595,5.2205,1.3251
+SGD,value set 5-7 writes ago,single filled fields,17023,2697,Gated blend,3,-2.1201,-2.5743,-1.6619,-1.3157,-0.7718,-4.2728
+SGD,value set 5-7 writes ago,single filled fields,17023,2697,Fixed blend,3,0.6989,0.2483,1.1481,2.9209,0.7388,-1.5631
+SGD,value set 8+ writes ago,single filled fields,9191,1180,C,3,4.0791,3.0709,5.1237,4.4531,6.6556,1.1286
+SGD,value set 8+ writes ago,single filled fields,9191,1180,RMT-1,3,3.4274,2.4349,4.4341,5.3734,5.6208,-0.712
+SGD,value set 8+ writes ago,single filled fields,9191,1180,Gated blend,3,-2.8634,-3.7038,-2.0156,-1.9222,-0.4459,-6.2222
+SGD,value set 8+ writes ago,single filled fields,9191,1180,Fixed blend,3,2.3494,1.4929,3.2186,4.0917,3.7913,-0.8348
+SGD,answers to kept fields,the right value,113817,4189,C,3,3.2151,2.9321,3.4941,3.2157,3.8922,2.5374
+SGD,answers to kept fields,the right value,113817,4189,RMT-1,3,3.4184,3.1482,3.6958,3.2921,4.5046,2.4583
+SGD,answers to kept fields,the right value,113817,4189,Gated blend,3,-2.2387,-2.4822,-1.9954,-1.9452,-1.3021,-3.4687
+SGD,answers to kept fields,the right value,113817,4189,Fixed blend,3,-1.0441,-1.2964,-0.7936,-0.4692,-0.5052,-2.1578
+SGD,answers to kept fields,an earlier value,113817,4189,C,3,0.1634,0.1157,0.2146,0.1379,0.1564,0.1959
+SGD,answers to kept fields,an earlier value,113817,4189,RMT-1,3,0.1461,0.0976,0.197,0.1046,0.1819,0.152
+SGD,answers to kept fields,an earlier value,113817,4189,Gated blend,3,0.1066,0.062,0.1525,0.0343,0.1397,0.1458
+SGD,answers to kept fields,an earlier value,113817,4189,Fixed blend,3,0.1602,0.1161,0.2061,0.1406,0.1608,0.1792
+SGD,answers to kept fields,nothing,113817,4189,C,3,0.7184,0.4673,0.9685,0.9709,-1.1633,2.3476
+SGD,answers to kept fields,nothing,113817,4189,RMT-1,3,1.0564,0.8001,1.3071,0.948,-0.3198,2.5409
+SGD,answers to kept fields,nothing,113817,4189,Gated blend,3,2.0685,1.8431,2.2912,1.4848,0.6177,4.1031
+SGD,answers to kept fields,nothing,113817,4189,Fixed blend,3,0.8935,0.667,1.1126,1.1914,-1.1492,2.6384
+SGD,answers to kept fields,something else,113817,4189,C,3,-4.0969,-4.3879,-3.7941,-4.3245,-2.8853,-5.081
+SGD,answers to kept fields,something else,113817,4189,RMT-1,3,-4.6209,-4.9116,-4.3315,-4.3447,-4.3667,-5.1513
+SGD,answers to kept fields,something else,113817,4189,Gated blend,3,0.0636,-0.1967,0.3228,0.4261,0.5447,-0.7802
+SGD,answers to kept fields,something else,113817,4189,Fixed blend,3,-0.0097,-0.2715,0.2615,-0.8628,1.4936,-0.6598
+SGD,answers to new fields,the right value,32788,4189,C,3,-1.5097,-1.7866,-1.2342,-1.7049,-1.2291,-1.5951
+SGD,answers to new fields,the right value,32788,4189,RMT-1,3,-1.3826,-1.6675,-1.1003,-2.019,-1.0797,-1.0492
+SGD,answers to new fields,the right value,32788,4189,Gated blend,3,-3.9598,-4.2307,-3.698,-3.6202,-3.4433,-4.8158
+SGD,answers to new fields,the right value,32788,4189,Fixed blend,3,-4.0706,-4.3389,-3.7999,-4.8707,-2.687,-4.6541
+SGD,answers to new fields,nothing,32788,4189,C,3,2.2285,1.9619,2.4907,3.0438,0.9211,2.7205
+SGD,answers to new fields,nothing,32788,4189,RMT-1,3,2.8547,2.5918,3.1242,3.3213,2.9371,2.3057
+SGD,answers to new fields,nothing,32788,4189,Gated blend,3,2.7632,2.5168,3.0063,1.7842,1.7384,4.767
+SGD,answers to new fields,nothing,32788,4189,Fixed blend,3,3.7666,3.5212,4.0107,4.6541,0.7076,5.9381
+SGD,answers to new fields,something else,32788,4189,C,3,-0.7188,-1.0026,-0.4392,-1.3389,0.308,-1.1254
+SGD,answers to new fields,something else,32788,4189,RMT-1,3,-1.4721,-1.7619,-1.1777,-1.3023,-1.8574,-1.2566
+SGD,answers to new fields,something else,32788,4189,Gated blend,3,1.1966,0.936,1.4612,1.836,1.7049,0.0488
+SGD,answers to new fields,something else,32788,4189,Fixed blend,3,0.304,0.0289,0.5766,0.2165,1.9794,-1.284
+SGD,answers to changed fields,the right value,2471,1551,C,3,-4.5326,-5.88,-3.1854,-6.6775,-0.9713,-5.949
+SGD,answers to changed fields,the right value,2471,1551,RMT-1,3,-4.4516,-5.7462,-3.1377,-5.261,-3.0757,-5.0182
+SGD,answers to changed fields,the right value,2471,1551,Gated blend,3,-6.3132,-7.5041,-5.1262,-5.0587,-6.7584,-7.1226
+SGD,answers to changed fields,the right value,2471,1551,Fixed blend,3,-3.966,-5.1394,-2.7745,-6.5156,-1.4164,-3.966
+SGD,answers to changed fields,an earlier value,2471,1551,C,3,2.7654,1.8548,3.6875,3.359,1.6188,3.3185
+SGD,answers to changed fields,an earlier value,2471,1551,RMT-1,3,3.332,2.4581,4.2122,3.7637,3.1971,3.0352
+SGD,answers to changed fields,an earlier value,2471,1551,Gated blend,3,3.2106,2.4079,4.0367,2.7115,2.671,4.2493
+SGD,answers to changed fields,an earlier value,2471,1551,Fixed blend,3,2.0639,1.2862,2.8617,2.3068,1.4974,2.3877
+SGD,answers to changed fields,nothing,2471,1551,C,3,-0.0135,-0.7264,0.6896,1.0927,-1.8211,0.688
+SGD,answers to changed fields,nothing,2471,1551,RMT-1,3,-0.1349,-0.8685,0.5893,0.0405,-0.4047,-0.0405
+SGD,answers to changed fields,nothing,2471,1551,Gated blend,3,0.2023,-0.4561,0.8434,0.5261,-0.607,0.688
+SGD,answers to changed fields,nothing,2471,1551,Fixed blend,3,1.5109,0.7672,2.2312,2.2258,-0.9308,3.2376
+SGD,answers to changed fields,something else,2471,1551,C,3,1.7807,0.6068,2.9885,2.2258,1.1736,1.9425
+SGD,answers to changed fields,something else,2471,1551,RMT-1,3,1.2546,0.0787,2.4291,1.4569,0.2833,2.0235
+SGD,answers to changed fields,something else,2471,1551,Gated blend,3,2.9003,1.8211,3.9846,1.8211,4.6945,2.1854
+SGD,answers to changed fields,something else,2471,1551,Fixed blend,3,0.3912,-0.7699,1.5428,1.983,0.8499,-1.6592
+Series,five facts,H × E,6000,,C,3,15.9471,15.4685,16.4131,14.8001,16.2746,16.7665
+Series,five facts,H × E,6000,,RMT-1,3,12.1961,11.7235,12.6756,11.1882,12.9152,12.4851
+Series,five facts,H × E,6000,,Gated blend,3,1.504,1.0152,1.9968,2.172,0.7785,1.5616
+Series,five facts,H × E,6000,,Fixed blend,3,4.3346,3.8629,4.8049,2.8925,5.2695,4.8418
+Series,five facts,"H, untouched facts",6000,,C,3,19.7855,19.1875,20.3766,20.5717,20.501,18.2838
+Series,five facts,"H, untouched facts",6000,,RMT-1,3,16.7392,16.1549,17.3263,16.149,17.6975,16.3712
+Series,five facts,"H, untouched facts",6000,,Gated blend,3,2.8458,2.27,3.4133,3.6359,5.7854,-0.8838
+Series,five facts,"H, untouched facts",6000,,Fixed blend,3,4.6281,4.064,5.1936,5.9955,5.654,2.2348
+Series,five facts,"E, changed facts",6000,,C,3,5.9567,5.5944,6.3211,2.64,4.71,10.52
+Series,five facts,"E, changed facts",6000,,RMT-1,3,1.5544,1.1889,1.9256,1.23,0.6933,2.74
+Series,five facts,"E, changed facts",6000,,Gated blend,3,-0.8989,-1.2511,-0.5556,-0.3267,-6.8533,4.4833
+Series,five facts,"E, changed facts",6000,,Fixed blend,3,1.57,1.2244,1.9156,-2.5533,1.1767,6.0867
+Series,five facts,last event's fact,6000,,C,3,-3.5556,-4.35,-2.7833,-5.55,-8.6667,3.55
+Series,five facts,last event's fact,6000,,RMT-1,3,-7.3222,-8.0889,-6.5667,-5.0333,-10.4167,-6.5167
+Series,five facts,last event's fact,6000,,Gated blend,3,-4.4722,-5.1944,-3.7611,-2.7167,-11.15,0.45
+Series,five facts,last event's fact,6000,,Fixed blend,3,-1.4222,-2.1667,-0.6889,-6.6667,-3.05,5.45
+Series,five facts,"fixed pair, both right",6000,,C,3,14.0556,13.2222,14.8889,14.1833,12.95,15.0333
+Series,five facts,"fixed pair, both right",6000,,RMT-1,3,9.9667,9.1278,10.8,10.3333,10.3,9.2667
+Series,five facts,"fixed pair, both right",6000,,Gated blend,3,-0.1389,-0.9889,0.7167,1.85,-1.05,-1.2167
+Series,five facts,"fixed pair, both right",6000,,Fixed blend,3,3.15,2.3222,3.9889,1.85,3.1167,4.4833
+Series,"one fact, five times",last event's fact,6000,,C,3,-33.5833,-34.4777,-32.6998,-35.7,-39.2333,-25.8167
+Series,"one fact, five times",last event's fact,6000,,RMT-1,3,-39.35,-40.2388,-38.45,-35.6667,-41.1833,-41.2
+Series,"one fact, five times",last event's fact,6000,,Gated blend,3,-5.2611,-6.0113,-4.5222,-3.85,-10.0833,-1.85
+Series,"one fact, five times",last event's fact,6000,,Fixed blend,3,-14.1278,-14.9111,-13.3444,-21.05,-13.8833,-7.45
+Series,"one fact, five times","fixed pair, both right",6000,,C,3,-12.0,-12.8167,-11.1944,-13.6,-15.0,-7.4
+Series,"one fact, five times","fixed pair, both right",6000,,RMT-1,3,-17.0722,-17.9,-16.2444,-16.0833,-17.7167,-17.4167
+Series,"one fact, five times","fixed pair, both right",6000,,Gated blend,3,-3.55,-4.2556,-2.85,-2.9833,-5.9333,-1.7333
+Series,"one fact, five times","fixed pair, both right",6000,,Fixed blend,3,-7.8556,-8.6001,-7.1389,-12.3667,-7.75,-3.45
+Series,one fact − five facts,last event's fact,6000,,C,3,-30.0278,-31.0444,-28.9944,-30.15,-30.5667,-29.3667
+Series,one fact − five facts,last event's fact,6000,,RMT-1,3,-32.0278,-33.039,-30.9833,-30.6333,-30.7667,-34.6833
+Series,one fact − five facts,last event's fact,6000,,Gated blend,3,-0.7889,-1.7389,0.189,-1.1333,1.0667,-2.3
+Series,one fact − five facts,last event's fact,6000,,Fixed blend,3,-12.7056,-13.6668,-11.7167,-14.3833,-10.8333,-12.9
+Series,one fact − five facts,"fixed pair, both right",6000,,C,3,-26.0556,-27.0555,-25.05,-27.7833,-27.95,-22.4333
+Series,one fact − five facts,"fixed pair, both right",6000,,RMT-1,3,-27.0389,-28.0833,-26.0111,-26.4167,-28.0167,-26.6833
+Series,one fact − five facts,"fixed pair, both right",6000,,Gated blend,3,-3.4111,-4.3778,-2.4222,-4.8333,-4.8833,-0.5167
+Series,one fact − five facts,"fixed pair, both right",6000,,Fixed blend,3,-11.0056,-12.0167,-10.0111,-14.2167,-10.8667,-7.9333
+Series,"five facts, 6 in the document",H × E,2000,,C,3,23.2767,22.02,24.5,22.64,23.63,23.56
+Series,"five facts, 6 in the document",H × E,2000,,RMT-1,3,17.2033,15.9499,18.4633,16.28,18.92,16.41
+Series,"five facts, 6 in the document",H × E,2000,,Gated blend,3,2.6233,1.32,3.9067,4.17,2.76,0.94
+Series,"five facts, 6 in the document",H × E,2000,,Fixed blend,3,7.2367,6.0133,8.45,5.71,9.38,6.62
+Series,"five facts, 8 in the document",H × E,2000,,C,3,18.76,18.0978,19.4289,16.5367,19.9467,19.7967
+Series,"five facts, 8 in the document",H × E,2000,,RMT-1,3,14.6144,13.96,15.2845,12.39,15.63,15.8233
+Series,"five facts, 8 in the document",H × E,2000,,Gated blend,3,1.31,0.6033,2.0123,0.4033,2.06,1.4667
+Series,"five facts, 8 in the document",H × E,2000,,Fixed blend,3,4.6411,3.9567,5.3356,2.6067,6.1967,5.12
+Series,"five facts, 16 in the document",H × E,2000,,C,3,5.8045,5.5636,6.0491,5.2236,5.2473,6.9427
+Series,"five facts, 16 in the document",H × E,2000,,RMT-1,3,4.7706,4.5309,5.0148,4.8945,4.1955,5.2218
+Series,"five facts, 16 in the document",H × E,2000,,Gated blend,3,0.5788,0.3209,0.8352,1.9427,-2.4845,2.2782
+Series,"five facts, 16 in the document",H × E,2000,,Fixed blend,3,1.1261,0.8703,1.3867,0.3609,0.2318,2.7855
