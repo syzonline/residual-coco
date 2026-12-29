@@ -54,9 +54,9 @@ case ${1:-} in
   train) for seed in $SEEDS; do for study in $STUDIES; do cells "$study" arms | train_cells "$study" "$seed"; done; done | python scripts/pool.py ;;
   check) python scripts/check_online.py ;;
   test)
-    for seed in $SEEDS; do online | while read -r study access arm; do
-      [ -e "$runs/$study/$access/$arm/seed$seed/selection.json" ] || echo "$study $access $arm seed $seed"; done; done > "$runs/unfinished.txt"
-    [ ! -s "$runs/unfinished.txt" ] || { echo "Every epoch has to be chosen before the first test score. Not finished:"; cat "$runs/unfinished.txt"; exit 1; }
+    unfinished=$(for seed in $SEEDS; do online | while read -r study access arm; do
+      [ -e "$runs/$study/$access/$arm/seed$seed/selection.json" ] || echo "$study $access $arm seed $seed"; done; done)
+    [ -z "$unfinished" ] || { printf 'Every epoch has to be chosen before the first test score. Not finished:\n%s\n' "$unfinished"; exit 1; }
     for seed in $SEEDS; do online | while read -r study access arm; do
       case $study in series*) split=fresh ;; *) split=test ;; esac
       echo "$access $arm" | score "$study" "$seed" $split; done; done | python scripts/pool.py ;;
