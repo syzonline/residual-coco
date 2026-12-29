@@ -79,6 +79,8 @@ def test_means_weigh_loads_equally_and_pairs_stay_together():
     assert found["low"] < found["difference"] < found["high"]
     same = analyze.difference(group, first, first)
     assert same["difference"] == same["low"] == same["high"] == 0
+    tie = analyze.difference(group, np.full((6, 2), 0.1 + 0.2), np.full((6, 2), 0.3))  # 0.30000000000000004 against 0.3
+    assert (tie["documents where first is better"], tie["second is better"]) == (0, 0)
 
     articles = analyze.Articles(["a", "a", "a", "b"])  # questions weigh the same, and an article is drawn as a whole
     score = np.array([[1.0], [1], [1], [0]])
@@ -222,6 +224,9 @@ def test_series_report(small, reports):  # noqa: F811
     assert float(only(read("time_contrasts"), difference="R − C", **{"changed at transition": "4"})["points"]) == 100
     third = only(read("again"), arm="C", changes="5")
     assert [of7(third[k]) for k in ("last value", "earlier value", "kept", "both right", "last value, earlier changes on other facts")] == [4, 2, 7, 4, 0]
+    versions = only(read("again_values"), arm="C", changes="5")
+    assert [of7(v) for v in list(versions.values())[4:]] == [4, 0, 0, 1, 0, 1, 1]  # the last one, then those before it, the document's, none of them
+    assert only(read("again_values"), arm="R", changes="2")["2 before it"] == "" and float(only(read("again_values"), arm="R", changes="2")["last value"]) == 100
     wrong = {k: of7(v) for k, v in only(read("wrong_answers"), arm="C", changes="5").items() if ":" in k}
     assert wrong == {"untouched fact: right": 5, "untouched fact: value of another change": 1, "untouched fact: another value of the document": 0, "untouched fact: anything else": 1,
                      "changed fact: right": 3, "changed fact: its old value": 3, "changed fact: value of another change": 0, "changed fact: another value of the document": 1,

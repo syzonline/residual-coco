@@ -88,11 +88,11 @@ def difference(group, a, b, scale=100):
     """Paired difference of two (documents, seeds) score matrices as report columns."""
     found = summary(group, a - b, scale)
     kept = np.concatenate(list(group.rows.values()))
-    gap = (a - b)[kept]
+    gap = (a - b)[kept].mean(1).round(9)  # without the rounding, a tie of two averaged rates can end at 1e-17 and count as a win
     sd = float(found["per_seed"].std(ddof=1)) if len(found["per_seed"]) > 1 else None
     return {"seeds": a.shape[1], "difference": found["mean"], "95% CI": f"[{found['low']:.1f}, {found['high']:.1f}]", "low": found["low"],
             "high": found["high"], "per seed": " / ".join(f"{d:+.1f}" for d in found["per_seed"]), "seed SD": sd,
-            "documents where first is better": int((gap.mean(1) > 0).sum()), "second is better": int((gap.mean(1) < 0).sum()), "documents": len(kept)}
+            "documents where first is better": int((gap > 0).sum()), "second is better": int((gap < 0).sum()), "documents": len(kept)}
 
 
 # ------------------------------------------------------------------------------------------------------ saved runs
@@ -464,16 +464,20 @@ class Series(Study):
             out |= {"changed": changed, "old value": pick(pred, self.first) == pick(self.old, self.first)[:, None], "both right": right[..., 0] & changed}
         return {k: v.astype(float) for k, v in out.items()}
 
+    def versions(self, access, arm, seeds, n):
+        """After n changes to one fact, the one whose turn comes last: which of its values is the answer?"""
+        turns = np.sort(self.turns[:, :n], 1)[:, ::-1]  # newest first
+        asked = pick(self.answers(access, arm, seeds, "again", CHANGES[1:].index(n)), turns[:, 0])
+        values = np.concatenate([np.take_along_axis(self.new, turns, 1), pick(self.old, turns[:, 0])[:, None]], 1)
+        found = asked[..., None] == values[:, None]
+        return dict(zip((*VERSIONS[:n], *VERSIONS[-2:]), np.moveaxis(np.concatenate([found, ~found.any(2, keepdims=True)], 2), 2, 0)))
+
     def again(self, access, arm, seeds, n):
-        """The same for n changes to one fact, the one whose turn comes last. The last rate belongs to the world where the earlier changes
-        hit other facts. It ends with the same event."""
-        pred, last = self.answers(access, arm, seeds, "again", CHANGES[1:].index(n)), self.turns[:, :n].max(1)
-        earlier = np.where((self.rank < n) & (np.arange(1 + TRANSITIONS) != last[:, None]), self.new, -1)
-        earlier[:, 0] = pick(self.old, last)
-        asked, kept = pick(pred, last), pred[..., 0] == self.old[:, :1]
-        right = asked == pick(self.new, last)[:, None]
-        out = {"last value": right, "earlier value": (asked[..., None] == earlier[:, None]).any(2), "kept": kept, "both right": right & kept,
-               "last value, earlier changes on other facts": pick(self.right(self.several(access, arm, seeds, n), n), last)}
+        """The rates for these documents. The last one belongs to the world where the earlier changes hit other facts. It ends with the same event."""
+        found, kept = self.versions(access, arm, seeds, n), self.answers(access, arm, seeds, "again", CHANGES[1:].index(n))[..., 0] == self.old[:, :1]
+        right = found["last value"]
+        out = {"last value": right, "earlier value": ~(right | found["none of these"]), "kept": kept, "both right": right & kept,
+               "last value, earlier changes on other facts": pick(self.right(self.several(access, arm, seeds, n), n), self.turns[:, :n].max(1))}
         return {k: v.astype(float) for k, v in out.items()}
 
 
@@ -483,10 +487,11 @@ def pick(values, fact):
 
 
 SERIES_RATES = ("kept", "changed", "old value", "both right", "all facts")
+VERSIONS = ("last value", "1 before it", "2 before it", "3 before it", "4 before it", "value in the document", "none of these")
 
 
 def series_tables(study):
-    out = {k: [] for k in ("changes", "contrasts", "by_time", "time_contrasts", "again", "again_contrasts", "wrong_answers", "other_rules", "one_update", "by_load")}
+    out = {k: [] for k in ("changes", "contrasts", "by_time", "time_contrasts", "again", "again_contrasts", "again_values", "wrong_answers", "other_rules", "one_update", "by_load")}
     mean, times = lambda x: float(study.main.mean(x.astype(float)).mean() * 100), range(1 + TRANSITIONS)
     for access, arm in study.cells:
         seeds = study.seeds((access, arm))
@@ -511,6 +516,8 @@ def series_tables(study):
                                           "old value": mean(pred[..., t] == study.old[:, [t]]) if t else None,
                                           "right, if it is the only change": cell(summary(here, rates[1]["changed"])) if t else None})
         out["again"] += [name | {"changes": n} | {k: cell(summary(study.main, v)) for k, v in study.again(access, arm, seeds, n).items()} for n in CHANGES[1:]]
+        versions = {n: study.versions(access, arm, seeds, n) for n in CHANGES[1:]}
+        out["again_values"] += [name | {"changes": n} | {k: mean(found[k]) if k in found else None for k in VERSIONS} for n, found in versions.items()]
         out["wrong_answers"] += [name | {"changes": n} | {k: mean(v) for k, v in wrong_answers(study, study.several(access, arm, seeds, n), n).items()}
                                  for n in (1, TRANSITIONS)]
         for other in ("coconut", "residual"):
@@ -777,23 +784,26 @@ def edit_figure(study, tables, path):
 
 
 def series_figure(study, tables, path):
-    """One-vector access: three rates by the number of changes, and right answers by the time of the change if every transition brings one."""
+    """One-vector access. Above: three rates by the number of changes. Below: right answers by the time of the change if every transition brings
+    one, and the last value of a fact that changes again and again, beside the same last change after changes to other facts."""
     from analyze_step_decay import new_axes
 
-    look, arms = styles(), [arm for access, arm in study.cells if access == "state" and study.seeds((access, arm))]
-    fig, axes = new_axes(4, (10, 7.4), rows=2)
-    rates = {arm: {n: study.rates(study.several("state", arm, study.seeds(("state", arm)), n), n) for n in CHANGES} for arm in arms}
-    for ax, k, title in zip(axes, ("both right", "kept", "changed"), ("Both facts right, %", "Untouched fact right, %", "Changed fact right, %")):
+    look, arms = styles(), {arm: study.seeds(("state", arm)) for access, arm in study.cells if access == "state" and study.seeds((access, arm))}
+    rates = {(arm, n): study.rates(study.several("state", arm, seeds, n), n) for arm, seeds in arms.items() for n in CHANGES}
+    again = {(arm, n): study.again("state", arm, seeds, n) for arm, seeds in arms.items() for n in CHANGES[1:]}
+    five = {(arm, t): study.right(study.several("state", arm, seeds, TRANSITIONS), TRANSITIONS)[..., t].astype(float) for arm, seeds in arms.items() for t in range(1 + TRANSITIONS)}
+    each, last = "Changes, each to another fact", "last value"
+    panels = ((CHANGES, rates, "both right", "Both facts right, %", each), (CHANGES, rates, "kept", "Untouched fact right, %", each),
+              (CHANGES, rates, "changed", "Changed fact right, %", each), (range(1 + TRANSITIONS), five, None, "Five changes: right by the time of the change, %", "Transition of the change"),
+              (CHANGES[1:], again, last, "One fact changed every time: last value right, %", "Changes, all to the same fact"),
+              (CHANGES[1:], again, f"{last}, earlier changes on other facts", "The same last change, earlier ones on other facts, %", each))
+    fig, axes = new_axes(len(panels), (13.5, 7.4), rows=2)
+    for ax, (xs, scores, rate, title, label) in zip(axes, panels):
         for shift, arm in enumerate(arms):
-            found = [summary(study.main, rates[arm][n][k]) for n in CHANGES]
-            draw(ax, [n + 0.06 * (shift - len(arms) / 2) for n in CHANGES], *([f[k] for f in found] for k in ("mean", "low", "high")), arm, look)
-        ax.set(title=title, xticks=CHANGES, xlabel="Changes in five transitions", ylim=(0, 100))
-    for shift, arm in enumerate(arms):
-        right = study.right(study.several("state", arm, study.seeds(("state", arm)), TRANSITIONS), TRANSITIONS).astype(float)
-        found = [summary(study.main, right[..., t]) for t in range(1 + TRANSITIONS)]
-        draw(axes[3], [t + 0.06 * (shift - len(arms) / 2) for t in range(1 + TRANSITIONS)], *([f[k] for f in found] for k in ("mean", "low", "high")), arm, look)
-    axes[3].set(title="Five changes: facts right by the time of their change, %", xticks=range(1 + TRANSITIONS), xticklabels=["never", *range(1, 1 + TRANSITIONS)],
-                xlabel="Transition of the change", ylim=(0, 100))
+            found = [summary(study.main, scores[arm, x][rate] if rate else scores[arm, x]) for x in xs]
+            draw(ax, [x + 0.06 * (shift - len(arms) / 2) for x in xs], *([f[k] for f in found] for k in ("mean", "low", "high")), arm, look)
+        ax.set(title=title, xticks=xs, xlabel=label, ylim=(0, 100))
+    axes[3].set_xticks(range(1 + TRANSITIONS), ["never", *range(1, 1 + TRANSITIONS)])
     finish(fig, axes, look, [arm for arm in look if arm in arms], path)
 
 
@@ -914,6 +924,7 @@ NOTES = {  # table: (heading, how to read it)
     "time_contrasts": ("Differences by the time of the change, five changes", ""),
     "again": ("One fact changed again and again", "All changes hit the same fact. Earlier value: any that it had before. Last column: the same last change, but the earlier ones hit other facts."),
     "again_contrasts": ("Differences if one fact changes again and again", ""),
+    "again_values": ("One fact changed again and again: which of its values is the answer?", "Percent of all answers."),
     "wrong_answers": ("What the wrong answers are", "Percent of all answers."),
     "one_update": ("One update that knows nothing about the document", "A test-time intervention with five changes. The update of one transition is replaced by its mean over the documents of the "
                    "batch. If an update writes only its own change, only that fact is lost and its old value comes back."),

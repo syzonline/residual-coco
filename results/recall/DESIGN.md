@@ -158,3 +158,7 @@ Written on 2026-12-28, before the first run of this task. The results of the mai
 **What would change the reading.** If R − C is zero or negative with five changes, the carry only protects quiet steps, and the edit result of the main study shrinks to that. If 5 holds and 6 does not, quiet steps do not explain the lead. If 8 holds and outweighs the lead, R is a memory for different facts but not for one that keeps changing.
 
 Two test-time checks go with it. The finished weights are also run with the carry of C or R. And with five changes the update of one transition at a time is replaced by its mean over the documents: if an update writes only its own change, only that fact is lost.
+
+**Added to the report after the validation scores of seeds 17 and 29, before the test set was opened.** On validation R often gives an earlier value of a fact that keeps changing. So a new table shows which of its values the answer is, and the figure shows its last value beside the same last change after changes to other facts. No score, endpoint or prediction changed.
+
+One correction applies to all reports. Two averages that are equal can differ by 1e-17 on a computer, and the number of documents where one arm is better counted that as a win. Only this number changes: for `all facts` in this task, and for F1 on SQuAD, where it moves by 1 to 5 questions out of several thousand.
