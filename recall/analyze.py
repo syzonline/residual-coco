@@ -23,8 +23,9 @@ from recall.data import CHANGES, EVENT_STEPS, TRANSITIONS, WORLDS, load_rows
 from recall.model import CARRY_ARMS
 from recall.runs import cells, folder, load, report_dir, start_folder
 
-STUDIES = ("static", "static_k2", "static_k6", "static_long", "static_own", "static_pretrained", "edits", "series", "short_squad", "short_squad_d2",
+STUDIES = ("static", "static_k2", "static_k6", "static_long", "static_own", "static_pretrained", "edits", "series", "series_again", "short_squad", "short_squad_d2",
            "squad_paragraph")
+FIRST_TRAINING = {"series_again": "series"}  # the study with the same arms, seeds and evaluation documents, but other training documents
 C, R, DECAY, FIRST = "coconut", "residual", "residual_step_decay", "residual_first"
 SHORT = {C: "C", R: "R", DECAY: "StepDecay", FIRST: "First", "identity": "Identity", "direct": "Direct", "question_only": "Question only",
          "pause": "Pause", "gist": "Gist", "rmt": "RMT"}
@@ -144,6 +145,9 @@ class Study:
                     row |= {"status": scored, "validation score by epoch": " / ".join(f"{s:.1f}" for s in scores),
                             "chosen epoch": done["selected"]["epoch"], "updates": done["updates"], "hours": round(done["train_seconds"] / 3600, 2),
                             "peak memory, GB": round(done["peak_memory_gb"], 1) if done["peak_memory_gb"] else None}
+                    if "again" in done["epochs"][0]:
+                        row |= {f"five changes to one fact, by epoch: {k}": " / ".join(f"{100 * e['again'][i]:.1f}" for e in done["epochs"])
+                                for i, k in enumerate(("both right", "last value"))}
                 out.append(row)
         return out
 
@@ -432,6 +436,7 @@ class Series(Study):
 
     def __init__(self, name, split):
         super().__init__(name, split)
+        self.before = Series(FIRST_TRAINING[name], split) if name in FIRST_TRAINING else None
         if not self.data:
             return
         self.loads, self.turns = np.array([r["load"] for r in self.rows]), np.array([r["turns"] for r in self.rows])
@@ -491,7 +496,8 @@ VERSIONS = ("last value", "1 before it", "2 before it", "3 before it", "4 before
 
 
 def series_tables(study):
-    out = {k: [] for k in ("changes", "contrasts", "by_time", "time_contrasts", "again", "again_contrasts", "again_values", "wrong_answers", "other_rules", "one_update", "by_load")}
+    out = {"trainings": training_rows(study)} if study.before else {}
+    out |= {k: [] for k in ("changes", "contrasts", "by_time", "time_contrasts", "again", "again_contrasts", "again_values", "wrong_answers", "other_rules", "one_update", "by_load")}
     mean, times = lambda x: float(study.main.mean(x.astype(float)).mean() * 100), range(1 + TRANSITIONS)
     for access, arm in study.cells:
         seeds = study.seeds((access, arm))
@@ -546,6 +552,20 @@ def series_tables(study):
     worlds = ((TRANSITIONS, "motion"), (1, "motion_one"))
     return out | {"document_part": [{"changes": n} | r for n, name in worlds for r in part_rows(study, name)],
                   "motion": [{"changes": n} | r for n, name in worlds for r in motion_rows(study, name)]}
+
+
+def training_rows(study):
+    """C and R after this training and after the first one, on the same seeds and documents, and how far the difference R - C has moved."""
+    out, mean = {"C": [], "R": [], "R − C": []}, lambda x: float(study.main.mean(x).mean() * 100)
+    seeds = [s for s in study.seeds(("state", C), ("state", R)) if s in study.before.seeds(("state", C), ("state", R))]
+    for same, n in [(False, n) for n in CHANGES] + [(True, n) for n in CHANGES[1:]] if seeds else ():
+        rates = lambda s, arm: s.again("state", arm, seeds, n) if same else s.rates(s.several("state", arm, seeds, n), n)
+        now, then = ({arm: rates(s, arm) for arm in (C, R)} for s in (study, study.before))
+        for k in ("last value" if same else "changed", "kept", "both right"):
+            for label, scores in (("C", lambda s: s[C][k]), ("R", lambda s: s[R][k]), ("R − C", lambda s: s[R][k] - s[C][k])):
+                out[label].append({"arm": label, "changes": n, "they hit": "one fact" if same else "different facts", "rate": k, "first training": mean(scores(then)),
+                                   "this training": mean(scores(now))} | renamed(difference(study.main, scores(now), scores(then))))
+    return [r for rows in out.values() for r in rows]
 
 
 def wrong_answers(study, pred, n):
@@ -748,10 +768,10 @@ def static_figure(study, tables, path):
     finish(fig, axes, look, [arm for arm in look if any(arm == b and arm != "question_only" and study.seeds((a, b)) for a, b in study.cells)], path)
 
 
-def finish(fig, axes, look, arms, path):
+def finish(fig, axes, look, arms, path, more=()):
     from matplotlib.lines import Line2D
 
-    handles = [Line2D([], [], label=SHORT[a], linewidth=2, markersize=6, **look[a]) for a in arms]
+    handles = [Line2D([], [], label=SHORT[a], linewidth=2, markersize=6, **look[a]) for a in arms] + [*more]
     fig.legend(handles=handles, loc="outside lower center", ncols=min(10, len(handles)), frameon=False, fontsize=8.5)
     fig.savefig(path, dpi=170)
 
@@ -786,25 +806,38 @@ def edit_figure(study, tables, path):
 def series_figure(study, tables, path):
     """One-vector access. Above: three rates by the number of changes. Below: right answers by the time of the change if every transition brings
     one, and the last value of a fact that changes again and again, beside the same last change after changes to other facts."""
+    from matplotlib.lines import Line2D
+
+    from analyze import MUTED
     from analyze_step_decay import new_axes
 
     look, arms = styles(), {arm: study.seeds(("state", arm)) for access, arm in study.cells if access == "state" and study.seeds((access, arm))}
-    rates = {(arm, n): study.rates(study.several("state", arm, seeds, n), n) for arm, seeds in arms.items() for n in CHANGES}
-    again = {(arm, n): study.again("state", arm, seeds, n) for arm, seeds in arms.items() for n in CHANGES[1:]}
-    five = {(arm, t): study.right(study.several("state", arm, seeds, TRANSITIONS), TRANSITIONS)[..., t].astype(float) for arm, seeds in arms.items() for t in range(1 + TRANSITIONS)}
-    each, last = "Changes, each to another fact", "last value"
-    panels = ((CHANGES, rates, "both right", "Both facts right, %", each), (CHANGES, rates, "kept", "Untouched fact right, %", each),
-              (CHANGES, rates, "changed", "Changed fact right, %", each), (range(1 + TRANSITIONS), five, None, "Five changes: right by the time of the change, %", "Transition of the change"),
-              (CHANGES[1:], again, last, "One fact changed every time: last value right, %", "Changes, all to the same fact"),
-              (CHANGES[1:], again, f"{last}, earlier changes on other facts", "The same last change, earlier ones on other facts, %", each))
-    fig, axes = new_axes(len(panels), (13.5, 7.4), rows=2)
-    for ax, (xs, scores, rate, title, label) in zip(axes, panels):
+    fig, axes = new_axes(6, (13.5, 7.4), rows=2)
+    earlier, faint = study.before if study.before and study.before.data else None, dict(alpha=0.4, linewidth=1.3)
+    for ax, (xs, title, label, scores), first in zip(axes, series_panels(study, arms), series_panels(earlier, arms) if earlier else [None] * 6):
         for shift, arm in enumerate(arms):
-            found = [summary(study.main, scores[arm, x][rate] if rate else scores[arm, x]) for x in xs]
-            draw(ax, [x + 0.06 * (shift - len(arms) / 2) for x in xs], *([f[k] for f in found] for k in ("mean", "low", "high")), arm, look)
+            place = [x + 0.06 * (shift - len(arms) / 2) for x in xs]
+            if first and earlier.seeds(("state", arm)):
+                ax.plot(place, [summary(study.main, first[3](arm, x))["mean"] for x in xs], color=look[arm]["color"], linestyle=(0, (4, 2)), **faint)
+            found = [summary(study.main, scores(arm, x)) for x in xs]
+            draw(ax, place, *([f[k] for f in found] for k in ("mean", "low", "high")), arm, look)
         ax.set(title=title, xticks=xs, xlabel=label, ylim=(0, 100))
     axes[3].set_xticks(range(1 + TRANSITIONS), ["never", *range(1, 1 + TRANSITIONS)])
-    finish(fig, axes, look, [arm for arm in look if arm in arms], path)
+    more = [Line2D([], [], label=f"the same arm after the first training ({FIRST_TRAINING[study.name]})", color=MUTED, linestyle=(0, (4, 2)), **faint)] if earlier else []
+    finish(fig, axes, look, [arm for arm in look if arm in arms], path, more)
+
+
+def series_panels(study, arms):
+    """(x values, title, x label, scores of an arm at x as a matrix of documents and seeds) for the six panels."""
+    seeds, each = lambda arm: study.seeds(("state", arm)), "Changes, each to another fact"
+    rate = lambda k: lambda arm, n: study.rates(study.several("state", arm, seeds(arm), n), n)[k]
+    again = lambda k: lambda arm, n: study.again("state", arm, seeds(arm), n)[k]
+    five = lambda arm, t: study.right(study.several("state", arm, seeds(arm), TRANSITIONS), TRANSITIONS)[..., t].astype(float)
+    return ((CHANGES, "Both facts right, %", each, rate("both right")), (CHANGES, "Untouched fact right, %", each, rate("kept")),
+            (CHANGES, "Changed fact right, %", each, rate("changed")),
+            (range(1 + TRANSITIONS), "Five changes: right by the time of the change, %", "Transition of the change", five),
+            (CHANGES[1:], "One fact changed every time: last value right, %", "Changes, all to the same fact", again("last value")),
+            (CHANGES[1:], "The same last change, earlier ones on other facts, %", each, again("last value, earlier changes on other facts")))
 
 
 def text_figure(study, tables, path):
@@ -888,7 +921,7 @@ def overview_figure(split):
 
 TITLES = {"static": "Delayed key-value recall", "static_k2": "Delayed key-value recall, trained with two slots only",
           "static_k6": "Delayed key-value recall, trained with six slots only", "static_long": "Delayed key-value recall, nine epochs",
-          "static_own": "Delayed key-value recall, every arm with its own warm-up", "static_pretrained": "Delayed key-value recall without the shared start (pilot)", "edits": "One fact edited, another one kept", "series": "Several facts changed in a row", "short_squad": "Short SQuAD",
+          "static_own": "Delayed key-value recall, every arm with its own warm-up", "static_pretrained": "Delayed key-value recall without the shared start (pilot)", "edits": "One fact edited, another one kept", "series": "Several facts changed in a row", "series_again": "Several facts changed in a row, trained with more changes to one fact", "short_squad": "Short SQuAD",
           "short_squad_d2": "Short SQuAD with two distractor sentences", "squad_paragraph": "SQuAD paragraphs"}
 NOTES = {  # table: (heading, how to read it)
     "recall": ("Recall by arm", "Percent of questions answered with the right token, no cue. Mean over the loads {loads}, up to four questions per document, every "
@@ -925,6 +958,9 @@ NOTES = {  # table: (heading, how to read it)
     "again": ("One fact changed again and again", "All changes hit the same fact. Earlier value: any that it had before. Last column: the same last change, but the earlier ones hit other facts."),
     "again_contrasts": ("Differences if one fact changes again and again", ""),
     "again_values": ("One fact changed again and again: which of its values is the answer?", "Percent of all answers."),
+    "trainings": ("This training against the first one", "The same arms, seeds and documents after the training of [`series`](../../series/{split}/report.md), where 19% of the documents changed one "
+                  "fact again and again and 2% of the questions asked for such a fact. Here it is 50% and 12.5%. Points: this training minus the first one. In the rows `R − C` they "
+                  "show how far the difference between the arms has moved."),
     "wrong_answers": ("What the wrong answers are", "Percent of all answers."),
     "one_update": ("One update that knows nothing about the document", "A test-time intervention with five changes. The update of one transition is replaced by its mean over the documents of the "
                    "batch. If an update writes only its own change, only that fact is lost and its old value comes back."),
@@ -958,7 +994,7 @@ def report(study, tables, figure):
         write_csv(out / f"{name}.csv", [{k: round(v, 4) if isinstance(v, float) else v for k, v in r.items()} for r in rows])
     write_predictions(study, out / "predictions.csv.gz")
     figure(study, tables, out / "figure.png")
-    words = {"loads": ", ".join(map(str, cfg.get("primary_loads", []))), "K": cfg["primary_budget"], "step": cfg.get("primary_step")}
+    words = {"loads": ", ".join(map(str, cfg.get("primary_loads", []))), "K": cfg["primary_budget"], "step": cfg.get("primary_step"), "split": study.split}
     done = [r for r in tables["runs"] if r["status"] == "done"]
     lines = [f"# {TITLES[study.name]}: {'validation' if study.split == 'val' else 'test'} set", "",
              f"{len(done)} of {len(tables['runs'])} planned runs are scored, on {len(study.rows):,} {'questions' if isinstance(study, Text) else 'documents'}. "

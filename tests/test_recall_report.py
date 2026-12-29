@@ -238,6 +238,35 @@ def test_series_report(small, reports):  # noqa: F811
     assert {(r["changes"], r["arm"]) for r in read("document_part")} == {("5", "C"), ("5", "R"), ("1", "C"), ("1", "R")}
 
 
+def test_two_trainings_are_compared_on_the_same_documents(small, reports, tmp_path):  # noqa: F811
+    run, config = small
+    rows, right = data.load_rows("series", "val"), {("series", "coconut"): 4, ("series", "residual"): 2, ("series_again", "coconut"): 5, ("series_again", "residual"): 6}
+    old, new = np.array([[r["values"][i] for i in (r["a"], *r["changed"])] for r in rows]), np.array([r["new"][4] for r in rows])
+    for name in ("series", "series_again"):
+        path = arms(config(name, "series", "[6]", "[]", "[6]"), "  state: [coconut, residual]\n")
+        path.write_text(path.read_text() + ("train_split: train_again\n" if name == "series_again" else ""))
+        for arm in ("coconut", "residual"):
+            run(train, path, "state", arm)
+            run(evaluate, path, "state", arm, "--split", "val")
+
+            def known(arrays):  # five changes to one fact: the first documents have the last value, the others the one in the document. Fact a is always right
+                arrays["again.pred"][:, 2] = old
+                arrays["again.pred"][:, 2, 5] = np.where(np.arange(7) < right[name, arm], new, old[:, 5])
+
+            rewrite(runs.folder(runs.load(path), "state", arm, 17), known)
+    found = {(r["arm"], r["rate"]): r for r in reports("series_again")("trainings") if (r["changes"], r["they hit"]) == ("5", "one fact")}
+    sevenths = lambda r: [round(float(r[k]) * 7 / 100, 3) for k in ("first training", "this training", "points")]
+    assert [sevenths(found[arm, rate]) for rate in ("last value", "both right") for arm in ("C", "R", "R − C")] == [[4, 5, 1], [2, 6, 4], [-2, 1, 3]] * 2
+    assert [sevenths(found[arm, "kept"]) for arm in ("C", "R", "R − C")] == [[7, 7, 0], [7, 7, 0], [0, 0, 0]]
+    out = tmp_path / "results" / "recall" / "series_again" / "val"
+    listed = only(csv.DictReader((out / "runs.csv").open()), arm="R", seed="17")
+    chosen = json.loads((runs.folder(runs.load(path), "state", "residual", 17) / "selection.json").read_text())["epochs"]
+    assert listed["five changes to one fact, by epoch: last value"] == " / ".join(f"{100 * e['again'][1]:.1f}" for e in chosen)
+    assert (out / "report.md").read_text().index("## This training against the first one") < (out / "report.md").read_text().index("## Rates by the number of changes")
+    reports("series")
+    assert not (out.parent.parent / "series" / "val" / "trainings.csv").exists()
+
+
 def test_text_report(small, reports, tmp_path):  # noqa: F811
     _, config = small
     path = arms(config("short_squad", "short_squad"), "  state: [coconut, residual]\n  full: [direct]\n")
