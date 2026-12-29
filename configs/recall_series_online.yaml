@@ -1,0 +1,7 @@
+# The baselines of the online study on the task with 1 to 5 changes in a row. Same documents, start and recipe as recall_series, which has C and R.
+inherit: recall_series.yaml
+fp32_seeds: [43]             # C and R of this seed were trained on a GPU without BF16, so these runs use FP32 as well
+arms:
+  state: [online_rmt, gated_blend, fixed_blend]
+core:
+  state: [online_rmt, gated_blend, fixed_blend]

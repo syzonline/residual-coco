@@ -5,12 +5,15 @@
 Predictions are the most likely token of the whole vocabulary, never restricted to the values of a document. The synthetic tasks
 are saved as arrays in runs/.../eval/<split>.npz, in the order of the evaluation file: `<name>.pred` and `<name>.nll`, missing
 queries as -1 and nan. Natural text is saved in eval/<split>.jsonl, one line per question with a list over slot budgets. Its test
-split also writes eval/pairs.jsonl, the same question under original and edited evidence.
+split also writes eval/pairs.jsonl, the same question under original and edited evidence. Dialogues are saved in eval/<split>.jsonl as
+well, one line per user turn and service, with counts of what was written and read in eval/<split>_counts.json. `--split fresh` scores a
+run of the series on the new documents of the online study.
 """
 
 import argparse
 import json
 import time
+from collections import Counter
 from dataclasses import replace
 
 import numpy as np
@@ -20,6 +23,7 @@ import torch.nn.functional as F
 from checkpoints import DEVICE, autocast
 from config import write_rows
 from recall.data import CHANGES, EVENT_STEPS, TRAIN_EPISODE, TRANSITIONS, WORLDS, collate, edit_episode, load_pools, load_rows, series_episode, static_episode
+from recall.dialogue import DIALOGUES, NONE, dialogue_episodes, load_fields, parse_answer, read_parts, score_frame, stream_batch
 from recall.model import ACCESS, CARRY_ARMS, map_cache
 from recall.runs import budgets_of, folder, load, load_trained
 from recall.text import ANSWER_LIMIT, VARIANTS, by_document, exact, f1, text_episode
@@ -187,6 +191,21 @@ def series_arrays(model, tok, method, cfg, split):
     return out
 
 
+def fresh_arrays(model, tok, method, cfg):
+    """The new documents of the series after five changes, by the two conditions of the online study. Both end with the same event.
+
+    `distinct` changes five facts and asks for every key of the document, in its order, so (groups, largest load) with -1 for missing keys.
+    `repeated` changes one fact five times and asks for the untouched fact and for the changed one.
+    """
+    pools, rows, out = load_pools(), load_rows("series", "fresh"), {}
+    worlds = {"distinct": [series_episode(pools, r, TRANSITIONS, asked=list(range(r["load"]))) for r in rows],
+              "repeated": [series_episode(pools, r, TRANSITIONS, again=True, asked=[r["a"], r["changed"][-1]]) for r in rows]}
+    for name, episodes in worlds.items():
+        pred, nll = ask(model, tok, method, episodes, cfg, [cfg["primary_budget"]])
+        out[f"{name}.pred"], out[f"{name}.nll"] = pred[..., 0], nll[..., 0]
+    return out
+
+
 ARRAYS = {"static": static_arrays, "edits": edit_arrays, "series": series_arrays}
 
 
@@ -263,6 +282,75 @@ def pair_rows(model, tok, method, cfg):
     return out
 
 
+# ------------------------------------------------------------------------------------------------------ dialogues
+
+
+@torch.no_grad()
+def stream_answers(model, tok, method, dialogues, cfg):
+    """Greedy answers to every question of whole dialogues, each a list of the episodes of its user turns. A dialogue is written once.
+
+    Returns {(dialogue, turn, service, field): (text, whether it ended, summed NLL of the training answer with its EOS)} and counts.
+    """
+    markers, pad, eos, found = model.backbone.marker_ids.tolist(), tok.pad_token_id, tok.eos_token_id, {}
+    order, counts, words = sorted(range(len(dialogues)), key=lambda i: -len(dialogues[i])), Counter(dialogues=len(dialogues)), {}
+
+    def text(ids):  # most answers are the same few, so each one is decoded once
+        key = tuple(ids[: ids.index(eos)] if eos in ids else ids)
+        if key not in words:
+            words[key] = tok.decode(list(key))
+        return words[key], eos in ids
+
+    for at in range(0, len(order), cfg["eval_batch"]):
+        write, asked = stream_batch([dialogues[i] for i in order[at : at + cfg["eval_batch"]]], markers, pad, DEVICE)
+        nlls, answers = [0.0] * len(asked), [None] * len(asked)
+        with autocast(cfg):
+            memory = model.write_turns(method, **write)
+            for part in read_parts(asked, markers, pad, cfg["eval_columns"], DEVICE):
+                nll, row = model.answer_nll(memory.take(part["owner"]), part)
+                for i, loss in zip(part["rows"], torch.zeros(len(part["rows"]), device=DEVICE).index_add(0, row, nll).tolist()):
+                    nlls[i] = loss
+            for part in read_parts(asked, markers, pad, cfg["eval_columns"], DEVICE, answers=False):
+                ids = model.generate(memory.take(part["owner"]), part["suffix"], part["suffix_mask"], ANSWER_LIMIT, eos, pad).tolist()
+                for i, got in zip(part["rows"], ids):
+                    answers[i] = text(got)
+        for (_, e, q), (answer, ended), nll in zip(asked, answers, nlls):
+            found[e.group_id, e.meta["turn"], q.meta["service"], q.role] = (answer, ended, nll)
+        later = len(memory.pos) - len(write["turns"])  # every write but the first of a dialogue also gets the memory, and RMT-1 gets it twice
+        event_tokens = sum(int(mask.sum()) for _, mask in write["events"].values())
+        counts.update(writes=len(memory.pos), first_write_tokens=int(write["document_mask"].sum()), later_writes=later, event_tokens=event_tokens,
+                      later_write_tokens=event_tokens + later * (2 if method.arm == "online_rmt" else 1), questions=len(asked),
+                      answer_tokens=sum(len(q.answer) for *_, q in asked))
+    return found, dict(counts)
+
+
+def stream_rows(model, tok, method, cfg, split, subset=None):
+    """One row per user turn and service: the answers that are not `none`, the joint score and what went wrong in decoding. And the counts."""
+    task = cfg["task"]
+    rows, fields = load_rows(task, split, subset), load_fields(task)
+    found, counts = stream_answers(model, tok, method, dialogue_episodes(tok, task, rows, fields), cfg)
+    out = []
+    for row in rows:
+        for turn in row["turns"]:
+            for service, gold in turn["frames"].items():
+                about = fields[split][service]
+                raw = {f: found[row["id"], turn["index"], service, f] for f in about["questions"]}
+                predicted = {f: value for f, (text, *_) in raw.items() if (value := parse_answer(task, text)) != NONE}
+                joint, each = score_frame(task, about, gold, predicted)
+                out.append({"dialogue": row["id"], "turn": turn["index"], "service": service, "joint": round(joint, 6), "predicted": predicted,
+                            "active_right": round(sum(each[f] for f in gold) / len(gold), 6) if gold else None,
+                            "cut": [f for f, (_, ended, _) in raw.items() if not ended], "malformed": [f for f, (text, *_) in raw.items() if not text.strip() or "\n" in text],
+                            "nll": round(sum(nll for *_, nll in raw.values()), 4)})
+    counts |= {"cut_answers": sum(len(r["cut"]) for r in out), "malformed_answers": sum(len(r["malformed"]) for r in out)}
+    return out, counts
+
+
+def stream_score(out, counts):
+    """The numbers that choose the epoch: joint goal accuracy over all frames, then the NLL per answer token. The rest is only reported."""
+    active = [r["active_right"] for r in out if r["active_right"] is not None]
+    return {"score": float(np.mean([r["joint"] for r in out])), "nll": sum(r["nll"] for r in out) / counts["answer_tokens"], "active_right": float(np.mean(active)),
+            "cut": counts["cut_answers"], "malformed": counts["malformed_answers"]}
+
+
 # ----------------------------------------------------------------------------------------------------------- cost
 
 
@@ -313,6 +401,8 @@ def costs(model, tok, method, cfg, documents=30, warmup=5):
 
 def training_episodes(cfg, tok):
     rows = load_rows(cfg["task"], cfg.get("train_split", "train"), cfg.get("train_subset"))
+    if cfg["task"] in DIALOGUES:  # one episode per user turn
+        return [e for dialogue in dialogue_episodes(tok, cfg["task"], rows, load_fields(cfg["task"])) for e in dialogue]
     if cfg["task"] in VARIANTS:
         return [text_episode(tok, [r]) for r in rows]
     pools = load_pools()
@@ -327,7 +417,10 @@ def macro(correct, loads, chosen):
 def validate(model, tok, method, cfg):
     """The score that selects the epoch, at the primary budget: exact match on text, otherwise the mean over loads of uncued recall
     or of joint success after an edit. With several changes, the mean over their number of getting fact a and the first change right.
-    There, `again` is reported beside the score: both facts right, and the last value alone, after five changes to one fact."""
+    There, `again` is reported beside the score: both facts right, and the last value alone, after five changes to one fact.
+    Dialogues are scored by joint goal accuracy."""
+    if cfg["task"] in DIALOGUES:
+        return stream_score(*stream_rows(model, tok, method, cfg, "val"))
     if cfg["task"] in VARIANTS:
         rows = load_rows(cfg["task"], "val")
         found = answer(model, tok, method, rows, cfg, [cfg["primary_budget"]])
@@ -364,11 +457,13 @@ def main():
     parser.add_argument("--access", required=True, choices=list(ACCESS))
     parser.add_argument("--arm", required=True)
     parser.add_argument("--seed", type=int, required=True)
-    parser.add_argument("--split", required=True, choices=["val", "test", "cost"], help="cost measures time and memory instead")
+    parser.add_argument("--split", required=True, choices=["val", "test", "fresh", "cost"], help="cost measures time and memory instead")
     args = parser.parse_args()
-    cfg = load(args.config)
-    natural = cfg["task"] in VARIANTS
-    kind = "json" if args.split == "cost" else "jsonl" if natural else "npz"
+    cfg = load(args.config, args.seed)
+    natural, stream = cfg["task"] in VARIANTS, cfg["task"] in DIALOGUES
+    if args.split == "fresh" and cfg["task"] != "series" or args.split == "cost" and stream:
+        parser.error(f"--split {args.split} is not defined for the task {cfg['task']}")
+    kind = "json" if args.split == "cost" else "jsonl" if natural or stream else "npz"
     out = folder(cfg, args.access, args.arm, args.seed) / "eval" / f"{args.split}.{kind}"
     if out.exists():
         print(f"{out} exists")
@@ -385,7 +480,14 @@ def main():
         write_rows(out, text_rows(model, tok, method, cfg, args.split))
         print(json.dumps({"written": str(out)}))
         return
-    arrays = ARRAYS[cfg["task"]](model, tok, method, cfg, args.split)
+    if stream:
+        rows, counts = stream_rows(model, tok, method, cfg, args.split)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.with_name(f"{args.split}_counts.json").write_text(json.dumps(counts, indent=2) + "\n")
+        write_rows(out, rows)
+        print(json.dumps({"written": str(out)} | stream_score(rows, counts) | counts))
+        return
+    arrays = fresh_arrays(model, tok, method, cfg) if args.split == "fresh" else ARRAYS[cfg["task"]](model, tok, method, cfg, args.split)
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp.npz")
     np.savez_compressed(tmp, **arrays)

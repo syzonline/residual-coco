@@ -1,0 +1,16 @@
+# Schema-Guided Dialogue (SGD, DSTC8) as a stream of user turns with one vector as memory. Specified in 03-Residual-Coconut-Online-Memory.md,
+# decisions in results/recall/online_memory/DESIGN.md. Every arm starts from the pretrained GPT-2, without a warm-up.
+inherit: recall.yaml
+task: sgd
+budgets: null                # one write per user turn, so the length of the prefix takes the place of a slot budget
+extrapolated: []
+primary_budget: null
+activation: gelu_pytorch_tanh  # GPT-2's own formula in one kernel: half of the memory and two thirds of the time. Differs in rounding only
+write_tokens: 24000          # most padded tokens that the writer of one part of a batch holds in training. Changes memory use, not the result
+read_tokens: 6144            # the same limit for the readers that are run together
+eval_batch: 64               # dialogues that are written side by side
+eval_columns: 80000          # the same limit in evaluation, with room for the longest answer
+arms:
+  state: [coconut, residual, online_rmt, gated_blend, fixed_blend]
+core:                        # repeated at every seed
+  state: [coconut, residual, online_rmt, gated_blend, fixed_blend]

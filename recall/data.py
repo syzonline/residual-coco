@@ -1,7 +1,8 @@
 """Episodes of the restricted-recall study: token pools, the three synthetic tasks, serialization and batching.
 
-    python -m recall.data        # writes records/recall/pools.json and {static,edits,series}/{train,val,test}.jsonl with summary.json,
-                                 # and series/train_again.jsonl for recall_series_again
+    python -m recall.data          # writes records/recall/pools.json and {static,edits,series}/{train,val,test}.jsonl with summary.json,
+                                   # and series/train_again.jsonl for recall_series_again
+    python -m recall.data fresh    # only writes series/fresh.jsonl, new test documents of the series for the online study
 
 An episode holds what the model receives, in this order: a document, events that arrive at single transitions, and queries that arrive
 after the write. Each query is read on its own. Roles, old values and twins are evaluation metadata and never reach the model.
@@ -9,8 +10,10 @@ after the write. Each query is read on its own. Roles, old values and twins are 
 
 import json
 import re
+import sys
 from collections import Counter
 from dataclasses import dataclass, field
+from itertools import chain
 
 import numpy as np
 import torch
@@ -23,7 +26,8 @@ DATA_SEED = 20261227
 TASKS, SPLITS = ("static", "edits", "series"), ("train", "val", "test")  # one random stream for each combination
 LOADS, EDIT_LOADS, EVENT_STEPS = (1, 2, 4, 8, 16, 32), (4, 8, 16), (1, 3, 5)
 SERIES_LOADS, CHANGES, TRANSITIONS = (6, 8, 16), (1, 2, 3, 5), 5  # six slots have five transitions, and each one can change a fact of its own
-HELD_OUT = {"val": 500, "test": 2000}  # source documents per load
+HELD_OUT = {"val": 500, "test": 2000, "fresh": 2000}  # source documents per load
+FRESH_SEED = 20261230  # of the documents that the online study scores the series on
 QUERIES = 4  # independent queries per uncued document, fewer if it has fewer records
 WORLDS = ("target", "other", "reaffirm", "twin")
 FIXED = {"map": ":", "end": "\n", "head": " Remember", "neutral": " everything", "update": " Update"}  # one GPT-2 token each
@@ -208,7 +212,7 @@ def loads_of(task):
 
 
 def stream(task, split):
-    return np.random.default_rng([DATA_SEED, TASKS.index(task), SPLITS.index(split)])
+    return np.random.default_rng(FRESH_SEED if split == "fresh" else [DATA_SEED, TASKS.index(task), SPLITS.index(split)])
 
 
 def signature(row):
@@ -303,6 +307,17 @@ def prepare(task, pools, tok, n_train=100000):
     print(json.dumps(summary, indent=2))
 
 
+def prepare_fresh(pools):
+    """New test documents of the series. They share no document with any split of the synthetic tasks, and the first change is balanced over the transitions."""
+    seen = {signature(r) for task in TASKS for split in SPLITS for r in load_rows(task, split)}
+    known = len(seen)
+    rows = held_out_rows("series", pools, "fresh", seen)
+    write_rows(FOLDER / "series" / "fresh.jsonl", rows)
+    first = Counter((r["load"], r["turns"][0]) for r in rows)
+    print(json.dumps({"seed": FRESH_SEED, "documents": len(rows), "documents_of_other_splits": known, "different_documents_in_all": len(seen),
+                      "smallest_and_largest_cell_of_load_and_first_change": [min(first.values()), max(first.values())]}, indent=2))
+
+
 def show(episode, tok):
     return {"document": tok.decode(episode.document), "events": {t: tok.decode(e) for t, e in episode.events.items()},
             "queries": [{"asked": tok.decode(q.tokens), "answer": tok.decode(q.answer), "role": q.role} for q in episode.queries]}
@@ -317,11 +332,12 @@ def load_rows(task, split, subset=None):
 
 def pad_rows(rows, side, fill, device):
     """Token rows as one tensor and its mask. An empty row is all padding."""
-    width = max(map(len, rows))
-    gap = [[fill] * (width - len(r)) for r in rows]
-    ids = [g + list(r) if side == "left" else list(r) + g for r, g in zip(rows, gap)]
-    real = [[0] * len(g) + [1] * len(r) if side == "left" else [1] * len(r) + [0] * len(g) for r, g in zip(rows, gap)]
-    return torch.tensor(ids, device=device), torch.tensor(real, device=device)
+    lengths = np.fromiter(map(len, rows), np.int64, len(rows))
+    width = int(lengths.max())
+    real = np.arange(width) >= width - lengths[:, None] if side == "left" else np.arange(width) < lengths[:, None]
+    ids = np.full(real.shape, fill, np.int64)
+    ids[real] = np.fromiter(chain.from_iterable(rows), np.int64, int(lengths.sum()))
+    return torch.from_numpy(ids).to(device), torch.from_numpy(real.astype(np.int64)).to(device)
 
 
 def collate(episodes, marker_ids, pad, device="cpu", answers=True):
@@ -335,19 +351,28 @@ def collate(episodes, marker_ids, pad, device="cpu", answers=True):
     document = pad_rows([e.document + [bot] for e in episodes], "left", pad, device)
     steps = sorted({t for e in episodes for t in e.events})
     events = {t: pad_rows([e.events.get(t, []) for e in episodes], "left", pad, device) for t in steps}
-    asked = [(i, q) for i, e in enumerate(episodes) for q in e.queries]
-    suffix, suffix_mask = pad_rows([[eot] + q.tokens + (q.answer if answers else []) for _, q in asked], "right" if answers else "left", pad, device)
-    marked = [[0] * (1 + len(q.tokens)) + [1] * len(q.answer) for _, q in asked]
+    asked = [(i, 1 / len(e.queries), q) for i, e in enumerate(episodes) for q in e.queries]
+    return {"write": {"document": document[0], "document_mask": document[1], "events": events}, **read_side(asked, eot, pad, device, answers)}
+
+
+def read_side(asked, eot, pad, device="cpu", answers=True):
+    """What the readers receive, from (row of the memory, weight, query) triples. See collate."""
+    suffix, suffix_mask = pad_rows([[eot] + q.tokens + (q.answer if answers else []) for *_, q in asked], "right" if answers else "left", pad, device)
+    first_answer = torch.tensor([1 + len(q.tokens) for *_, q in asked], device=device)[:, None]
     return {
-        "write": {"document": document[0], "document_mask": document[1], "events": events},
         "suffix": suffix, "suffix_mask": suffix_mask,
-        "answer_mask": pad_rows(marked, "right", 0, device)[0] if answers else None,
-        "owner": torch.tensor([i for i, _ in asked], device=device),
-        "weight": torch.tensor([1 / len(episodes[i].queries) for i, _ in asked], device=device),
+        "answer_mask": suffix_mask * (torch.arange(suffix.shape[1], device=device) >= first_answer) if answers else None,
+        "owner": torch.tensor([row for row, *_ in asked], device=device),
+        "weight": torch.tensor([weight for _, weight, _ in asked], device=device),
     }
 
 
 def main():
+    if sys.argv[1:] == ["fresh"]:
+        prepare_fresh(load_pools())
+        return
+    if sys.argv[1:]:
+        raise SystemExit(__doc__)
     tok = load_tokenizer(find_model("gpt2"))
     pools = make_pools(tok)
     FOLDER.mkdir(parents=True, exist_ok=True)

@@ -25,7 +25,7 @@ def build_model(cfg, arm, seed):
     """Pretrained backbone with new markers. `seed` only affects the AGCLR gate initialization."""
     path = find_model(cfg["model"])
     tok = load_tokenizer(path)
-    backbone = load_backbone(path, tok)
+    backbone = load_backbone(path, tok, cfg.get("activation"))
     torch.manual_seed(seed)
     slot_rms = {"norm": None, "token": backbone.token_rms}[cfg["slot_input"]]
     newest_only = {"all": False, "newest": True}[cfg["visible_slots"]]
@@ -48,11 +48,14 @@ def retire(path):
     path.unlink(missing_ok=True)
 
 
-def load_weights(model, path):
+def load_weights(model, path, complete=False):
+    """`complete`: the file must hold every trainable parameter. Without it, parts that a warm-up does not have keep their first values."""
     state = torch.load(path, map_location="cpu", weights_only=True)
-    unexpected = model.load_state_dict(state, strict=False).unexpected_keys
-    if unexpected:
-        raise RuntimeError(f"{path} does not match this model: {unexpected[:3]}")
+    wrong = model.load_state_dict(state, strict=False).unexpected_keys
+    if complete:
+        wrong += [n for n, p in model.named_parameters() if p.requires_grad and n not in state]
+    if wrong:
+        raise RuntimeError(f"{path} does not match this model: {wrong[:3]}")
 
 
 def rule_for(cfg, arm, seed):

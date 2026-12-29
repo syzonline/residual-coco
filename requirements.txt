@@ -3,5 +3,6 @@ transformers==4.51.3
 huggingface_hub>=0.30,<1
 numpy>=1.26,<3
 pyyaml>=6
+fuzzywuzzy==0.18.0           # the string similarity of the official SGD scorer. Keep python-Levenshtein out: it gives slightly different ratios
 matplotlib>=3.8
 pytest>=8

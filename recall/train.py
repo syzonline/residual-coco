@@ -10,6 +10,7 @@ import argparse
 import json
 import math
 import time
+from dataclasses import replace
 
 import numpy as np
 import torch
@@ -17,6 +18,7 @@ import torch
 from checkpoints import DEVICE, autocast, load_weights
 from data import epoch_order
 from recall.data import collate
+from recall.dialogue import DIALOGUES, read_parts, stream_batch, write_parts
 from recall.evaluate import training_episodes, validate
 from recall.model import ACCESS
 from recall.runs import build, check_same, facts, folder, load, load_start, method_of, resume_files, save
@@ -24,7 +26,9 @@ from train import lr_factor
 
 
 def budget_draws(n_batches, budgets, seed, epoch):
-    """One slot budget per batch, a balanced shuffle that depends on seed and epoch only."""
+    """One slot budget per batch, a balanced shuffle that depends on seed and epoch only. Dialogues have none, their turns decide."""
+    if not budgets:
+        return [None] * n_batches
     return np.random.default_rng([seed, epoch, 1]).permutation(np.resize(budgets, n_batches)).tolist()
 
 
@@ -43,6 +47,42 @@ def micro_batches(chunk, cfg):
     yield chunk[first:]
 
 
+def backward(model, tok, method, chunk, K, cfg):
+    """Adds the gradient of one batch and returns its loss, the mean over answer tokens with every episode's questions weighted equally."""
+    markers, weight, total = model.backbone.marker_ids.tolist(), answer_weight(chunk), 0.0
+    if cfg["task"] in DIALOGUES:
+        return backward_stream(model, tok, method, chunk, markers, weight, cfg)
+    chunk = sorted(chunk, key=lambda e: len(e.document))  # micro-batches of similar length need less padding
+    for part in micro_batches(chunk, cfg):
+        batch = collate(part, markers, tok.pad_token_id, DEVICE)
+        with autocast(cfg):
+            loss = model(method, batch, K) / weight
+        loss.backward()
+        total += loss.detach()
+    return total
+
+
+def backward_stream(model, tok, method, chunk, markers, weight, cfg):
+    """The same for dialogue prefixes of any number of user turns. Every prefix gets exactly its own writes, see `write_turns`.
+
+    The writes run once. The questions are read in parts from detached memories, and the gradient that these collect goes back through all writes.
+    """
+    total = 0.0
+    for prefixes in write_parts(chunk, cfg["write_tokens"]):
+        write, asked = stream_batch([[e] for e in prefixes], markers, tok.pad_token_id, DEVICE)
+        with autocast(cfg):
+            memory = model.write_turns(method, **write)
+        held = replace(memory, vectors=memory.vectors.detach().requires_grad_())
+        for part in read_parts(asked, markers, tok.pad_token_id, cfg["read_tokens"], DEVICE):
+            with autocast(cfg):
+                nll, rows = model.answer_nll(held.take(part["owner"]), part)
+                loss = (nll * part["weight"][rows]).sum() / weight
+            loss.backward()
+            total += loss.detach()
+        memory.vectors.backward(held.vectors.grad)
+    return total
+
+
 def better(new, old):
     """Validation score, then lower answer NLL, then the earlier epoch."""
     return old is None or (new["score"], -new["nll"]) > (old["score"], -old["nll"])
@@ -55,7 +95,7 @@ def main():
     parser.add_argument("--arm", required=True, choices=sorted({arm for arms in ACCESS.values() for arm in arms}))
     parser.add_argument("--seed", type=int, required=True)
     args = parser.parse_args()
-    cfg = load(args.config)
+    cfg = load(args.config, args.seed)
     method, seed, out = method_of(cfg, args.access, args.arm), args.seed, folder(cfg, args.access, args.arm, args.seed)
     check_same(cfg, method, out)
     if (out / "selection.json").exists():
@@ -66,7 +106,7 @@ def main():
 
     model, tok = build(cfg, method, seed)
     start = load_start(cfg, model, seed, args.arm)
-    markers, params = model.backbone.marker_ids.tolist(), [p for p in model.parameters() if p.requires_grad]
+    params = [p for p in model.parameters() if p.requires_grad]
     episodes = training_episodes(cfg, tok)
     n_batches = math.ceil(len(episodes) / cfg["batch_size"])
     total = n_batches * cfg["epochs"]
@@ -91,15 +131,7 @@ def main():
         model.train()
         order, draws, began = epoch_order(len(episodes), seed, 0, epoch), budget_draws(n_batches, cfg["budgets"], seed, epoch), time.time()
         for b, K in enumerate(draws):
-            chunk = [episodes[i] for i in order[b * cfg["batch_size"] : (b + 1) * cfg["batch_size"]]]
-            chunk.sort(key=lambda e: len(e.document))  # micro-batches of similar length need less padding
-            weight, batch_loss = answer_weight(chunk), 0.0
-            for part in micro_batches(chunk, cfg):
-                batch = collate(part, markers, tok.pad_token_id, DEVICE)
-                with autocast(cfg):
-                    loss = model(method, batch, K) / weight
-                loss.backward()
-                batch_loss += loss.detach()
+            batch_loss = backward(model, tok, method, [episodes[i] for i in order[b * cfg["batch_size"] : (b + 1) * cfg["batch_size"]]], K, cfg)
             grad_norm = torch.nn.utils.clip_grad_norm_(params, cfg["grad_clip"])
             optimizer.step()
             scheduler.step()

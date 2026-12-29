@@ -97,9 +97,14 @@ def load_tokenizer(path):
     return tok
 
 
-def load_backbone(path, tok):
-    """FP32 weights with new marker rows. The rows depend only on the checkpoint, never on the arm."""
-    hf = AutoModelForCausalLM.from_pretrained(path, torch_dtype=torch.float32, attn_implementation="sdpa")
+def load_backbone(path, tok, activation=None):
+    """FP32 weights with new marker rows. The rows depend only on the checkpoint, never on the arm.
+
+    `activation` replaces the name of GPT-2's MLP activation. gelu_pytorch_tanh is the same formula as its own gelu_new in a single kernel, which
+    differs in rounding only and needs half of the training memory.
+    """
+    more = {"activation_function": activation} if activation else {}
+    hf = AutoModelForCausalLM.from_pretrained(path, torch_dtype=torch.float32, attn_implementation="sdpa", **more)
     for module in hf.modules():  # Qwen2 has no dropout. GPT-2's would make z - x_t - p_t inexact
         if isinstance(module, nn.Dropout):
             module.p = 0.0

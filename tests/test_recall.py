@@ -31,7 +31,7 @@ name = lambda m: f"{m.access}-{m.arm}"
 
 @pytest.fixture
 def recall(gpt2):  # noqa: F811
-    return RecallModel(gpt2, extra=6).eval()
+    return RecallModel(gpt2, extra=6, gated=True).eval()
 
 
 def episodes():
@@ -113,7 +113,10 @@ def test_state_access_hands_over_one_vector_and_no_cache(recall, arm, monkeypatc
     memory = recall.write(method, **batch["write"], budgets=(5,))[5]
     steps = calls[1:]  # after the document
     assert len(steps) == (0 if arm == "identity" else 4) and all(columns == 0 for _, columns, _, _ in steps)
-    if steps:
+    if arm == "online_rmt":  # the same, and x_t also stands in front
+        assert [inputs.shape[1] for inputs, *_ in steps] == [2, 2, 7, 2] and all(torch.equal(inputs[:, 0], inputs[:, -1]) for inputs, *_ in steps)
+        assert steps[2][2].tolist() == [[0, 0, 0, 0, 0, 0, 1], [0, 1, 2, 3, 4, 5, 6]]
+    elif steps:
         assert [inputs.shape[1] for inputs, *_ in steps] == [1, 1, 6, 1]  # the event is seen once, at transition 3
         assert steps[2][2].tolist() == [[0, 0, 0, 0, 0, 0], [0, 1, 2, 3, 4, 5]]  # local positions, x_t after its event
     assert memory.cache is None and memory.vectors.shape == (2, 1, 32) and memory.size()["memory_elements"] == 32
@@ -512,7 +515,8 @@ def test_the_state_for_resuming_can_live_on_another_disk(small, monkeypatch, tmp
     assert not there.exists() and not (out / "resume.pt").exists() and not list(tmp_path.rglob("*.tmp"))
 
 
-@pytest.mark.parametrize("access, arm", [("slot_kv", "gist"), ("vectors", "rmt"), ("full", "coconut"), ("full", "question_only"), ("state", "identity")])
+@pytest.mark.parametrize("access, arm", [("slot_kv", "gist"), ("vectors", "rmt"), ("full", "coconut"), ("full", "question_only"), ("state", "identity"),
+                                         ("state", "online_rmt"), ("state", "gated_blend")])
 def test_every_kind_of_memory_trains_and_scores(small, access, arm):
     run, config = small
     path = config("kinds", "static")
@@ -527,9 +531,9 @@ def test_every_kind_of_memory_trains_and_scores(small, access, arm):
     # Cost at six slots. One cache column is 2 layers x keys and values x 32 numbers, one vector is 32 numbers, FP32 is 4 bytes.
     cost = cost_of(run, path, access, arm)
     document = static_episode(POOLS, next(r for r in data.load_rows("static", "val") if r["load"] == 4), "uncued", 4).document
-    numbers = {"gist": 6 * 128, "rmt": 6 * 32, "coconut": (len(document) + 1 + 6) * 128, "question_only": 0, "identity": 32}[arm]
+    numbers = {"gist": 6 * 128, "rmt": 6 * 32, "coconut": (len(document) + 1 + 6) * 128, "question_only": 0}.get(arm, 32)
     assert (cost["document_tokens"], cost["memory_elements"], cost["memory_bytes"]) == (len(document) + 1, numbers, 4 * numbers)
-    assert (cost["write_passes"], cost["read_passes"]) == ({"gist": 1 + 6, "rmt": 1 + 1, "coconut": 1 + 6, "question_only": 0, "identity": 1}[arm], 1)
+    assert (cost["write_passes"], cost["read_passes"]) == ({"gist": 1 + 6, "rmt": 1 + 1, "coconut": 1 + 6, "question_only": 0, "identity": 1}.get(arm, 1 + 5), 1)
     assert cost["dtype"] == (None if arm == "question_only" else "float32") and cost["documents"] == 7 - 5
 
 
@@ -812,7 +816,7 @@ def test_transplanted_first_state_reproduces_the_donor(recall):
     for arm in ACCESS["state"]:
         method = Method(arm, "state")
         donor = recall.core.start(twin["write"]["document"], twin["write"]["document_mask"]).s
-        moved = recall.vector_memory(recall.strict_states(donor, method, {}, 6)[-1])
+        moved = recall.vector_memory(recall.strict_states(donor, method, {}, 6)[-1], method)
         read = lambda memory: recall.backbone.lm_head(recall.read(memory.take(original["owner"]), original["suffix"], original["suffix_mask"])[0][:, 2])
         assert torch.equal(read(moved), read(recall.write(method, **twin["write"], budgets=(6,))[6]))
         assert not torch.allclose(read(moved), read(recall.write(method, **original["write"], budgets=(6,))[6]))

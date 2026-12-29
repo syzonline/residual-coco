@@ -6,6 +6,10 @@ name, not a priority claim.
 
 **Not on GSM8K. It does when one vector is all that is left of a text.** Both answers come from GPT-2 small:
 
+- **Study 3: online state tracking** (running). One vector follows a whole dialogue on MultiWOZ 2.4 and SGD, or a series of edits, and nothing is read
+  again. Residual Coconut against Coconut, a one-vector RMT and two blends. Specification:
+  [03-Residual-Coconut-Online-Memory.md](03-Residual-Coconut-Online-Memory.md). Design and predictions:
+  [results/recall/online_memory/DESIGN.md](results/recall/online_memory/DESIGN.md).
 - **Study 2: restricted recall** (finished, [summary](results/recall/SUMMARY.md)). A text is reduced to one vector before the question arrives. After six slots
   Residual Coconut then answers 15.0 points more of the questions about random facts than Coconut [14.7, 15.3] and 6.1 points more of those about a SQuAD
   sentence [5.4, 6.9], over three seeds. If five different facts change on the way, it still leads by 15.9 points [15.1, 16.6]. But if the same fact
@@ -18,6 +22,30 @@ name, not a priority claim.
   help with older slots hidden either, when the state is the only link between slots: −0.9 points [−2.3, 0.4], two seeds.
 - **Earlier study: Coconut against Residual Coconut** (finished). No gain on GPT-2 (one seed, −1.4 points [−4.8, 2.0]) and no test of the rule on
   Qwen2.5-0.5B, whose models ignore their latent slots. Its results are no longer in the checkout and stay in git: `git show 965f453:results/SUMMARY.md`.
+
+## Study 3: online state tracking
+
+| Config | Task | Arms (`--access state --arm`) |
+|---|---|---|
+| `recall_multiwoz24` | MultiWOZ 2.4, all 30 fields after every user turn | `coconut`, `residual`, `online_rmt`, `gated_blend`, `fixed_blend` |
+| `recall_sgd` | Schema-Guided Dialogue, all tracked slots of every service in a user turn | the same |
+| `recall_series_online` | `recall_series` of study 2, scored on new documents | `online_rmt`, `gated_blend`, `fixed_blend`. C and R come from `recall_series` |
+
+```bash
+bash scripts/setup_env.sh && source .venv/bin/activate
+bash scripts/prepare_models.sh gpt2
+bash scripts/run_online.sh prepare                                   # downloads both releases at pinned commits, about 50 MB
+python -m pytest -q tests                                            # CPU only
+GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh start             # only if study 2 was not run: the warm-up of the Series ...
+GPUS=0 SEEDS="17 29 43" STUDIES=series bash scripts/run_recall.sh confirm   # ... and its C and R
+GPUS=0 SEEDS="17" bash scripts/run_online.sh train                   # 13 runs, validation only
+bash scripts/run_online.sh check                                     # alignment, leakage, writes, scorers, blends, paired events
+GPUS=0 SEEDS="29 43" bash scripts/run_online.sh train
+GPUS=0 SEEDS="17 29 43" bash scripts/run_online.sh test              # stops unless the epoch of every run is chosen
+bash scripts/run_online.sh report                                    # tables from saved predictions, no GPU
+```
+
+`GPUS=0,0,0` trains three runs side by side on one 48 GB card. A dialogue run needs up to 14 GB.
 
 ## Study 2: restricted recall
 
@@ -191,7 +219,8 @@ Two recipe settings came out of the search and apply to every arm of a config: `
 | `rollout.py` | Update functions, the latent loop, loss and greedy decoding. The only recurrence in the project |
 | `data.py` | Preparation, serialization, masks, scoring |
 | `train.py`, `evaluate.py`, `diagnostics.py` | Curriculum, predictions, mechanism probes |
-| `recall/` | The restricted-recall study: `data.py` and `text.py` (tasks), `model.py` (write and read paths), `warmup.py`, `train.py`, `evaluate.py`, `parts.py` and `removal.py` (interventions), `analyze.py` |
+| `recall/` | Studies 2 and 3: `data.py`, `text.py` and `dialogue.py` (tasks), `model.py` (write and read paths), `warmup.py`, `train.py`, `evaluate.py`, `parts.py` and `removal.py` (interventions), `analyze.py` and `online_report.py` (reports) |
+| `third_party/` | The official DSTC8 scorer, unchanged |
 | `analyze_step_decay.py`, `analyze.py` | Reports of study 1 and the earlier study |
 | `checkpoints.py`, `config.py` | Model building and saving, run compatibility, paths and configs |
 | `tests/` | Correctness checks and one tiny run from training to the report |

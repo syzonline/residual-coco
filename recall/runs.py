@@ -12,17 +12,17 @@ from config import RESULTS, RUNS, load_config
 from recall.model import Method, RecallModel
 
 # Settings that decide what a run learns. A finished run is only reused if they are unchanged. The precision follows the GPU and
-# is recorded with each run, so all arms of one seed have to be trained on the same kind of GPU.
+# is recorded with each run, so all arms of one seed have to be trained on the same kind of GPU, or the seed belongs in `fp32_seeds`.
 TRAINING = ("model", "tuning", "task", "train_split", "train_subset", "epochs", "batch_size", "lr", "warmup_frac", "weight_decay", "grad_clip",
-            "budgets", "step_decay_gamma", "slot_input", "visible_slots", "start")
+            "budgets", "step_decay_gamma", "slot_input", "visible_slots", "start", "activation")
 
 
-def load(path):
-    """The config with `precision: auto` resolved: BF16 autocast where the GPU has it, FP32 elsewhere."""
+def load(path, seed=None):
+    """The config with `precision: auto` resolved: BF16 autocast where the GPU has it, FP32 elsewhere and for `fp32_seeds`."""
     cfg = load_config(path)
     if cfg["precision"] == "auto":
         native = DEVICE == "cuda" and torch.cuda.is_bf16_supported(including_emulation=False)
-        cfg["precision"] = "bf16" if native else "fp32"
+        cfg["precision"] = "bf16" if native and seed not in cfg.get("fp32_seeds", ()) else "fp32"
     return cfg
 
 
@@ -71,8 +71,9 @@ def budgets_of(cfg, method, extrapolate=False):
 def build(cfg, method, seed):
     """The pretrained checkpoint with new marker rows, the same for every arm."""
     core, tok = build_model(cfg, method.arm, seed)
-    extra = {"gist": max(cfg["budgets"]), "rmt": max(cfg["budgets"]) - 1}.get(method.arm, 0)
-    return RecallModel(core, extra).to(DEVICE), tok
+    most = max(cfg["budgets"] or [1])
+    extra = {"gist": most, "rmt": most - 1}.get(method.arm, 0)
+    return RecallModel(core, extra, gated=method.arm == "gated_blend").to(DEVICE), tok
 
 
 def settings(cfg, method):
@@ -116,17 +117,21 @@ def load_start(cfg, model, seed, arm):
 def facts(cfg, method, seed, model):
     about = describe(cfg, model.core)
     learned = 0 if model.extra is None else model.extra.numel()
-    return {"settings": settings(cfg, method), "seed": seed, "learned_write_positions": learned} | about
+    gate = 0 if model.gate is None else sum(p.numel() for p in model.gate.parameters())
+    return {"settings": settings(cfg, method), "seed": seed, "learned_write_positions": learned, "blend_gate_parameters": gate} | about
 
 
 def load_trained(cfg, access, arm, seed):
+    """The chosen epoch of a finished run. A run trained in FP32 is also scored in FP32, which this sets in `cfg`."""
     method = method_of(cfg, access, arm)
     path = folder(cfg, access, arm, seed)
     if not (path / "selection.json").exists():
         raise SystemExit(f"{path} is not finished")
     check_same(cfg, method, path)
+    if json.loads((path / "run.json").read_text())["config"]["precision"] == "fp32":
+        cfg["precision"] = "fp32"
     model, tok = build(cfg, method, seed)
-    load_weights(model, path / "best.pt")
+    load_weights(model, path / "best.pt", complete=True)
     return model.eval().requires_grad_(False), tok, method
 
 

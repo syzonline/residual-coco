@@ -32,3 +32,32 @@ prune_arms() {  # config, split, suites and probes that must be complete, then a
     python scripts/prune.py --config $config --arm $arm --seed $seed --split $split --suite $suites --probe $probes
   done; done
 }
+
+# The recall studies, used by run_recall.sh and run_online.sh
+
+cells() {  # study, key of its config: prints one "access arm" pair per line, in the order of the config
+  python -c "from config import load_config; [print(a, m) for a, arms in load_config('configs/recall_$1.yaml')['$2'].items() for m in arms]"
+}
+
+train_cells() {  # study, seed. The "access arm" pairs are read from stdin. Trains each one and scores it on validation
+  local access arm run
+  while read -r access arm; do
+    run="--config configs/recall_$1.yaml --access $access --arm $arm --seed $2"
+    echo "python -m recall.train $run && python -m recall.evaluate $run --split val"
+  done
+}
+
+score() {  # study, seed, split. One command per run whose training has finished and whose epoch is chosen
+  local access arm
+  while read -r access arm; do
+    [ -e "${RC_WORKSPACE:-workspace}/runs/recall/$1/$access/$arm/seed$2/selection.json" ] || continue
+    echo "python -m recall.evaluate --config configs/recall_$1.yaml --access $access --arm $arm --seed $2 --split $3"
+  done
+}
+
+fetch() {  # path under the datasets folder, address. Skipped if the file exists in any datasets folder
+  python -c "from config import find_asset; raise SystemExit(find_asset('datasets', '$1') is None)" && return
+  local target=workspace/datasets/$1
+  mkdir -p "$(dirname "$target")"
+  curl -fL --retry 3 -o "$target.part" "$2" && mv "$target.part" "$target"
+}

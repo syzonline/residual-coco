@@ -7,6 +7,8 @@ a memory alone, so any number of queries can branch from one write. What a memor
     slot_kv   the KV of the slots in every layer, and nothing else. The writer still attends to the document
     state     one vector x_K. Each transition is a fresh forward pass over its event, if any, and x_t
     vectors   K final hidden vectors of learned write positions (two-segment RMT)
+
+`write_turns` is the same writer under `state` access for a batch of dialogues: one transition per user turn, one memory after each.
 """
 
 from dataclasses import dataclass, replace
@@ -19,10 +21,12 @@ from transformers import DynamicCache
 from rollout import RULES, State, next_state, step_alpha
 
 CARRY_ARMS = ("coconut", "residual", "residual_step_decay", "residual_first")
+BLEND_ARMS = ("gated_blend", "fixed_blend")
+ONLINE_ARMS = ("online_rmt", *BLEND_ARMS)  # baselines of the online study. One vector as well, but each with a transition of its own
 ACCESS = {  # which arms exist under which access condition
     "full": ("direct", "question_only", "pause", *CARRY_ARMS),
     "slot_kv": ("pause", "gist", *CARRY_ARMS),
-    "state": ("identity", *CARRY_ARMS),
+    "state": ("identity", *CARRY_ARMS, *ONLINE_ARMS),
     "vectors": ("rmt",),
 }
 
@@ -32,6 +36,7 @@ class Method:
     arm: str
     access: str
     gamma: float = 0.5
+    mix: float = 0.5  # weight of the new vector in the fixed blend. With 1 it is Coconut
 
     def __post_init__(self):
         if self.arm not in ACCESS[self.access]:
@@ -40,6 +45,11 @@ class Method:
     @property
     def rule(self):
         return replace(RULES[self.arm], gamma=self.gamma)
+
+    @property
+    def blend(self):
+        """True if the stored vector is already normalized, so that nothing normalizes it again."""
+        return self.arm in BLEND_ARMS
 
     @property
     def slots(self):
@@ -84,14 +94,18 @@ class Memory:
 
 
 class RecallModel(nn.Module):
-    def __init__(self, reasoner, extra=0):
-        """`extra` learned write positions: every slot of the Gist arm, and all but the first of the RMT arm."""
+    def __init__(self, reasoner, extra=0, gated=False):
+        """`extra` learned write positions: every slot of the Gist arm, and all but the first of the RMT arm. `gated`: the gate of the gated blend."""
         super().__init__()
         self.core = reasoner
         table = self.backbone.hf.get_input_embeddings().weight
         known = table[: int(self.backbone.marker_ids.min())].detach()  # same distribution as the markers, independent of arm and seed
         noise = torch.randn(extra, table.shape[1], generator=torch.Generator().manual_seed(2027)).to(known)
         self.extra = nn.Parameter(known.mean(0) + known.std(0) * noise) if extra else None
+        self.gate = nn.Linear(2 * table.shape[1], table.shape[1]) if gated else None
+        if gated:  # every coordinate starts halfway between the old and the new vector
+            nn.init.zeros_(self.gate.weight)
+            nn.init.zeros_(self.gate.bias)
 
     @property
     def backbone(self):
@@ -107,26 +121,56 @@ class RecallModel(nn.Module):
         z, h, st.cache = self.backbone.run(inputs, st.cache, st.mask, positions)
         return z, h
 
+    def fresh_pass(self, x, event=None, twice=False):
+        """z at the last input of a forward pass with no past, and what the backbone added to that input. The inputs are the event of this
+        transition, if there is one, and x. With `twice`, x also stands in front of the event."""
+        inputs, mask = x[:, None], torch.ones(len(x), 1, dtype=torch.long, device=x.device)
+        if event is not None:
+            inputs, mask = torch.cat([self.backbone.embed(event[0]), inputs], 1), torch.cat([event[1], mask], 1)
+        if twice:
+            inputs, mask = torch.cat([x[:, None], inputs], 1), torch.cat([mask[:, -1:], mask], 1)
+        positions = (mask.cumsum(1) - 1).clamp_min(0)
+        z, _, _ = self.backbone.run(inputs, None, mask, positions)
+        return z[:, -1], self.backbone.added(positions[:, -1])
+
     def strict_step(self, s, t, rule, event=None):
         """s_{t+1} in the state condition: a forward pass with no past, over the event of this transition and x_t."""
         x = self.backbone.norm(s)
-        inputs, mask = x[:, None], torch.ones(len(s), 1, dtype=torch.long, device=s.device)
-        if event is not None:
-            inputs, mask = torch.cat([self.backbone.embed(event[0]), inputs], 1), torch.cat([event[1], mask], 1)
-        positions = (mask.cumsum(1) - 1).clamp_min(0)
-        z, _, _ = self.backbone.run(inputs, None, mask, positions)
-        return next_state(rule.carry, s, x, z[:, -1], t, added=self.backbone.added(positions[:, -1]), gamma=rule.gamma), (s, x, z[:, -1])
+        z, added = self.fresh_pass(x, event)
+        return next_state(rule.carry, s, x, z, t, added=added, gamma=rule.gamma), (s, x, z)
 
-    def strict_states(self, s, method, events, last, alphas=None, first=1, trace=None, shared=()):
-        """[s_first, ..., s_last] from the raw state at `first`. Identity passes s_1 on and ignores events.
+    def online_step(self, m, method, event=None):
+        """The next stored vector of the online baselines. RMT-1 stores the raw state, reads it in front of the event and writes it behind the
+        event. The blends store a normalized u, feed it as it is and move it towards v = N(z), by one half or by a learned gate."""
+        if method.arm == "online_rmt":
+            x = self.backbone.norm(m)
+            z = self.fresh_pass(x, event, twice=True)[0].float()
+            return z, (m, x, z)
+        z = self.fresh_pass(m, event)[0].float()
+        v = self.backbone.norm(z)
+        with torch.autocast(m.device.type, enabled=False):
+            g = method.mix if method.arm == "fixed_blend" else torch.sigmoid(self.gate(torch.cat([m, v], -1)))
+            return (1 - g) * m + g * v, (m, m, z)
+
+    def strict_states(self, s, method, events, last, alphas=None, first=1, trace=None, shared=(), turns=None):
+        """[s_first, ..., s_last] from the raw state at `first`. Identity passes s_1 on and ignores events. For the blends the list holds u = N(s).
 
         The transitions in `shared` add the mean update of the batch, s_{t+1} - alpha_t s_t, to what each document carries over.
+        turns, if given, counts the writes of each row, longest first. A row leaves after its last one, so later states have fewer rows.
         """
-        states = [s]
+        states = [self.backbone.norm(s) if method.blend else s]
         for t in range(first, last):
+            s, event = states[-1], events.get(t)
+            if turns is not None:
+                n = sum(k > t for k in turns)
+                s, event = s[:n], (event[0][:n], event[1][:n])
             if method.arm != "identity":
-                rule, before = forced(method.rule, t, alphas), s
-                s, step = self.strict_step(s, t, rule, events.get(t))
+                before = s
+                if method.arm in ONLINE_ARMS:
+                    s, step = self.online_step(s, method, event)
+                else:
+                    rule = forced(method.rule, t, alphas)
+                    s, step = self.strict_step(s, t, rule, event)
                 if t in shared:
                     carried = step_alpha(rule.carry, t, rule.gamma) * before.float()
                     s = carried + (s - carried).mean(0, keepdim=True)
@@ -148,7 +192,7 @@ class RecallModel(nn.Module):
         st = self.core.start(document, document_mask)
         if method.access == "state":
             states = self.strict_states(st.s, method, events, max(budgets), alphas, trace=trace, shared=shared)
-            return {K: self.vector_memory(states[K - 1]) for K in budgets}
+            return {K: self.vector_memory(states[K - 1], method) for K in budgets}
         if method.arm in ("rmt", "gist") and events:
             raise ValueError(f"{method.arm} writes once and cannot receive an event afterwards")
         if method.access == "vectors":  # <bot> is the first write position, the learned ones follow
@@ -158,9 +202,20 @@ class RecallModel(nn.Module):
             return {K: Memory(pos=torch.zeros_like(st.pos), vectors=written[:, :K]) for K in budgets}
         return self.cache_memories(st, method, events, budgets, alphas, trace)
 
-    def vector_memory(self, s):
-        """x = N(s), consumed once, as the first input of the reader."""
-        return Memory(pos=torch.zeros(len(s), dtype=torch.long, device=s.device), vectors=self.backbone.norm(s)[:, None])
+    def write_turns(self, method, document, document_mask, events, turns):
+        """One Memory with a row for every user turn: all dialogues after turn 1, then those that have a turn 2, and so on.
+
+        The document is the first utterance, and the event of transition t brings turn t + 1. `turns` counts the turns of each dialogue, longest
+        first. A dialogue leaves the batch after its last turn, so padding never updates a memory.
+        """
+        assert method.access == "state" and list(turns) == sorted(turns, reverse=True) and turns[0] == len(events) + 1
+        first = self.core.start(document, document_mask).s
+        return self.vector_memory(torch.cat(self.strict_states(first, method, events, turns[0], turns=turns)), method)
+
+    def vector_memory(self, s, method=None):
+        """The first input of the reader, consumed once: x = N(s), or the stored vector of a blend as it is."""
+        x = s if method is not None and method.blend else self.backbone.norm(s)
+        return Memory(pos=torch.zeros(len(s), dtype=torch.long, device=s.device), vectors=x[:, None])
 
     def cache_memories(self, st, method, events, budgets, alphas, trace):
         """The growing cache of the original Coconut. Slot columns are tracked one by one, because events may lie between them."""
