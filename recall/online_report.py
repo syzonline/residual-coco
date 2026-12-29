@@ -11,6 +11,7 @@ within each load, with all arms, seeds and conditions together. Runs that do not
 import argparse
 import json
 import lzma
+from collections import defaultdict
 from functools import lru_cache
 
 import numpy as np
@@ -19,7 +20,7 @@ from analyze import table, write_csv
 from config import RESULTS, ROOT, read_rows
 from recall.analyze import Loads, resampled, summary
 from recall.data import SERIES_LOADS, load_rows
-from recall.dialogue import MULTIWOZ, SGD, frame_changes, load_fields, score_frame
+from recall.dialogue import MULTIWOZ, SGD, clean, frame_changes, load_fields, score_frame
 from recall.runs import folder, load
 
 C, R, RMT, GATED, FIXED = "coconut", "residual", "online_rmt", "gated_blend", "fixed_blend"
@@ -30,6 +31,7 @@ LONG = SHORT | {R: "**Residual Coconut (R)**", C: "Coconut (C)", RMT: "Online RM
 TITLE = {MULTIWOZ: "MultiWOZ 2.4", SGD: "SGD", "series": "Series"}
 UNIT = {MULTIWOZ: "user turns", SGD: "user frames", "series": "documents"}
 KINDS = ("kept", "new", "changed", "again")
+ANSWERS = ("the right value", "an earlier value", "nothing", "something else")
 TURNS = ((1, 1), (2, 3), (4, 6), (7, 10), (11, 99))
 AGES = ((0, 0), (1, 1), (2, 2), (3, 4), (5, 7), (8, 99))
 
@@ -69,6 +71,14 @@ def field_score(task, categorical, accepted, answer):
     return score_frame(task, service, {"field": list(accepted)}, {} if answer is None else {"field": answer})[1]["field"]
 
 
+def sort_answer(answer, accepted, earlier):
+    """Which of ANSWERS a decoded answer to a filled field is, by the same spelling up to case and spaces. `none` is no answer."""
+    if answer is None:
+        return ANSWERS.index("nothing")
+    said = clean(answer)
+    return ANSWERS.index("the right value" if said in accepted else "an earlier value" if said in earlier else "something else")
+
+
 class Benchmark:
     """The frames of one dialogue set, its filled fields, and what every run answered."""
 
@@ -78,9 +88,9 @@ class Benchmark:
         self.saved = {run: read_rows(path) for run, out in self.folders.items() if (path := out / "eval" / f"{split}.jsonl").exists()}
         rows, fields = load_rows(task, split), load_fields(task)
         listed = {(name, slot["name"]): slot["is_categorical"] for name, service in fields[split].items() for slot in service["slots"]}
-        self.frames, self.units, self.asked, self.count = [], [], [], len(rows)
+        self.frames, self.units, self.words, self.asked, self.count = [], [], [], [], len(rows)
         for d, row in enumerate(rows):
-            changes, since = frame_changes(row), {}
+            changes, since, had = frame_changes(row), {}, defaultdict(set)
             for number, turn in enumerate(row["turns"], 1):
                 for service, state in turn["frames"].items():
                     found = changes[turn["index"], service]
@@ -89,23 +99,26 @@ class Benchmark:
                             if kind != "kept":
                                 since[service, f] = number
                             self.units.append((len(self.frames), f, KINDS.index(kind), number - since[service, f], (task, listed[service, f], tuple(state[f]))))
+                            self.words.append((accepted := {clean(v) for v in state[f]}, set(had[service, f])))
+                            had[service, f] |= accepted
                     self.frames.append({"dialogue": row["id"], "turn": turn["index"], "service": service, "row": d, "number": number,
                                         "seen": service in fields["train"], "qualifies": found["qualifies"]})
                     self.asked.append((fields[split][service]["questions"].keys(), state.keys()))
         column = lambda key: np.array([f[key] for f in self.frames])
         self.dialogue, self.number, self.seen, self.qualifies = (column(k) for k in ("row", "number", "seen", "qualifies"))
         self.at, self.kind, self.age = (np.array([u[i] for u in self.units]) for i in (0, 2, 3))
-        self.joint, self.field, self.empty = {}, {}, {}
+        self.joint, self.field, self.empty, self.given = {}, {}, {}, {}
         for arm in ARMS:
             runs = [self.answers(run) for run in self.saved if run[0] == arm]
             if runs:
-                self.joint[arm], self.field[arm], self.empty[arm] = (np.stack(x, 1) for x in zip(*runs))
+                self.joint[arm], self.field[arm], self.empty[arm], self.given[arm] = (np.stack(x, 1) for x in zip(*runs))
 
     def seeds(self, arm):
         return [seed for name, seed in self.saved if name == arm]
 
     def answers(self, run):
-        """Joint score of every frame, score of every filled field, and the share of the other fields of a frame that were answered with `none`."""
+        """Joint score of every frame, score of every filled field, the share of the other fields of a frame that were answered with `none`, and which
+        of ANSWERS every filled field got."""
         saved = self.saved[run]
         assert [(r["dialogue"], r["turn"], r["service"]) for r in saved] == [(f["dialogue"], f["turn"], f["service"]) for f in self.frames], run
         joint, each = np.array([r["joint"] for r in saved]), np.array([field_score(*key, saved[i]["predicted"].get(f)) for i, f, _, _, key in self.units])
@@ -114,7 +127,8 @@ class Benchmark:
         np.multiply.at(product, self.at, each)
         assert np.abs(product - joint).max() < 1e-5, f"{run}: the saved joint scores are not those of the saved answers"
         free = np.array([len(asked) - len(state) for asked, state in self.asked])
-        return joint, each, np.where(free > 0, 1 - extra / np.maximum(free, 1), np.nan)
+        given = np.array([sort_answer(saved[i]["predicted"].get(f), *words) for (i, f, *_), words in zip(self.units, self.words)])
+        return joint, each, np.where(free > 0, 1 - extra / np.maximum(free, 1), np.nan), given
 
     def by_frame(self, kinds):
         """{arm: (frames, seeds)} mean score of the filled fields of these kinds in each frame, nan without one. And which frames have one."""
@@ -145,6 +159,11 @@ class Benchmark:
         for low, high in AGES:
             chosen = (low <= self.age) & (self.age <= high)
             yield f"value set {label(low, high)} writes ago", "single filled fields", Dialogues(self.dialogue[self.at], self.count, chosen), self.field
+        for kind in ("kept", "new", "changed"):
+            for i, answer in enumerate(ANSWERS):
+                if (kind, answer) != ("new", "an earlier value"):  # a field that never had a value has no earlier one
+                    group = Dialogues(self.dialogue[self.at], self.count, self.kind == KINDS.index(kind))
+                    yield f"answers to {kind} fields", answer, group, {arm: (given == i).astype(float) for arm, given in self.given.items()}
 
 
 # --------------------------------------------------------------------------------------------------------- Series
@@ -259,6 +278,16 @@ def wide(rows, by, columns, chosen, signed=False):
     return out
 
 
+def answer_table(scores):
+    """What filled fields got as an answer, by what happened to their value in this turn. Means over seeds."""
+    out = []
+    for name in dict.fromkeys((r["benchmark"], r["subset"], r["score"]) for r in scores if r["subset"].startswith("answers to")):
+        found = {r["arm"]: r for r in scores if (r["benchmark"], r["subset"], r["score"]) == name}
+        size = next(iter(found.values()))["units"]
+        out.append({"benchmark": name[0], "fields": f"{name[1].split()[2]}, {size:,}", "answer": name[2]} | {SHORT[arm]: f"{found[SHORT[arm]]['mean']:.1f}" for arm in ARMS if SHORT[arm] in found})
+    return out
+
+
 def verdicts(differences):
     """The decision rule of the brief for every comparator."""
     out = []
@@ -363,7 +392,7 @@ def main():
     draw(scores, differences, out / "figure.png")
 
     show = lambda rows: table(rows, list(dict.fromkeys(k for r in rows for k in r)))
-    breakdown = lambda r: r["benchmark"] != "Series" and not r["subset"].startswith(("user turn", "value set"))
+    breakdown = lambda r: r["benchmark"] != "Series" and not r["subset"].startswith(("user turn", "value set", "answers to"))
     series = lambda r: r["benchmark"] == "Series" and "in the document" not in r["subset"]
     missing = [f"{r['benchmark']} {r['arm']} seed {r['seed']}" for r in runs if r["status"] != "scored"]
     sets = "development sets" if split == "val" else "test sets"
@@ -378,13 +407,16 @@ def main():
              "## Dialogue breakdown", "",
              "Qualifying: the turn keeps a filled field, fills one that never had a value, and changes nothing else. Kept, new and changed fields are averaged within a turn or frame first. "
              "Filled and empty fields are those with and without a value in the reference.", "", show(wide(scores, "arm", ARMS, breakdown)),
-             show(wide(differences, "R minus", OTHERS, breakdown, signed=True)), "![Filled fields by the age of their value, and the lead of R in joint goal accuracy by user turn](figure.png)", ""]
+             show(wide(differences, "R minus", OTHERS, breakdown, signed=True)),
+             "What a filled field got as an answer, in percent of all such fields. This table was added after the validation results of seed 17. An answer counts as right here if it is one of the accepted "
+             "spellings, up to case and spaces, so there is no partial credit. An earlier value is one that the field had before in the same dialogue. The intervals are in the CSV files.", "", show(answer_table(scores)),
+             "![Filled fields by the age of their value, and the lead of R in joint goal accuracy by user turn](figure.png)", ""]
     if split == "test" and any(r["benchmark"] == "Series" for r in scores):
         lines += ["## Series: five edits to different facts or to one", "",
                   "6,000 new documents with 6, 8 or 16 facts. H × E is the chance that a random untouched and a random changed fact are both right, a different number from the sampled-pair score of the earlier study. "
                   "The fixed pair is one untouched fact and the fact of the last event, which brings the same value in both conditions.", "", show(wide(scores, "arm", ARMS, series)),
                   show(wide(differences, "R minus", OTHERS, series, signed=True))]
-    lines += ["## Runs", "", show(runs), "Files: [scores.csv](scores.csv) and [differences.csv](differences.csv) hold every number, also by user turn, by age and by load. "
+    lines += ["## Runs", "", show(runs), "Files: [scores.csv](scores.csv) and [differences.csv](differences.csv) hold every number, also by user turn, by age, by answer and by load. "
               + ", ".join(f"[predictions_{p.task}.jsonl.xz](predictions_{p.task}.jsonl.xz)" for p in parts) + " hold the answers of every run with the IDs of the release"
               + (". In the Series file, answers are token ids." if split == "test" else "."), ""]
     (out / "report.md").write_text("\n".join(lines))

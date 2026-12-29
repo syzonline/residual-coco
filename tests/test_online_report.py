@@ -99,8 +99,16 @@ def test_scores_of_every_subset_by_hand(study):
     assert of("value set 0 writes ago", "single filled fields", "R") == ((7, 2), [round(100 * 5 / 7, 1), 100.0])
     assert of("value set 1 writes ago", "single filled fields", "C") == ((4, 2), [50.0, 50.0])  # city and to are gone, open and to are there
     assert of("value set 2 writes ago", "single filled fields", "C") == ((1, 1), [0.0, 0.0])
+    assert of("answers to changed fields", "an earlier value", "R") == ((1, 1), [100.0, 0.0]) and of("answers to changed fields", "the right value", "C")[1] == [100.0, 100.0]
+    assert of("answers to new fields", "nothing", "R") == ((6, 2), [16.7, 0.0]) and of("answers to kept fields", "nothing", "C") == ((5, 2), [60.0, 60.0])
+    assert of("answers to kept fields", "the right value", "C")[1] == [40.0, 40.0] and of("answers to kept fields", "something else", "R")[1] == [0.0, 0.0]
     gain = lambda subset, score: seeds(differences, subset, score, "R minus", "C")[1]
     assert gain("all user frames", "JGA") == [11.1, 44.4] and gain("qualifying", "kept fields") == [100.0, 100.0] and gain("a value changes", "changed fields") == [-100.0, 0.0]
+
+
+def test_answers_are_sorted_by_spelling():
+    sort = lambda answer: online_report.ANSWERS[online_report.sort_answer(answer, {"5 pm", "17:00"}, {"6 pm"})]
+    assert [sort(a) for a in ("5  PM", "17:00", "6 pm", "5 p", None)] == ["the right value", "the right value", "an earlier value", "something else", "nothing"]
 
 
 def test_whole_dialogues_are_resampled(monkeypatch):
@@ -187,6 +195,7 @@ def test_the_whole_report_names_what_did_not_run(study, monkeypatch, tmp_path, c
     text = (out / "report.md").read_text()
     assert "7 of 30 runs are scored" in text and "MultiWOZ 2.4 C seed 17" in text and "Series Fixed blend seed 29" in text
     assert "| **Residual Coconut (R)** | 100.0 [100.0, 100.0]<br>100.0 | – | 88.9 [" in text and "+27.8 [" in text and "<br>+11.1 / +44.4 |" in text
+    assert "| SGD | changed, 1 | an earlier value | 50.0 | 0.0 |" in text and "| MultiWOZ 2.4 | kept, 1 | the right value | 100.0 |" in text
     assert "nan" not in text and "not all runs are finished" in text and (out / "figure.png").stat().st_size > 10000
     listed = list(csv.DictReader((out / "runs.csv").open()))
     assert len(listed) == 30 and sum(r["status"] == "not run" for r in listed) == 23 and {r["validation score by epoch"] for r in listed} == {"", "25.0 / 50.0"}
