@@ -313,25 +313,26 @@ def write_predictions(part, path):
 # --------------------------------------------------------------------------------------------------------- figure
 
 
-def draw(scores, path):
-    """JGA by user turn and the score of single fields by the age of their value, for both benchmarks."""
-    from analyze import BLUE, ORANGE
+def draw(scores, differences, path):
+    """Where the lead comes from: single fields by the age of their value, and JGA of R minus every other arm by user turn."""
+    from analyze import BLUE, MUTED, ORANGE
     from analyze_step_decay import AQUA, LINE, new_axes
 
     look = {C: dict(color=BLUE, marker="o"), R: dict(color=ORANGE, marker="s"), RMT: dict(color=AQUA, marker="^"), GATED: dict(color="#6a4ce2", marker="D"),
             FIXED: dict(color="#f2a600", marker="v", linestyle=(0, (4, 2)))}
+    panels = ((scores, "arm", ARMS, "value set {} writes ago", AGES, "Filled fields that are right, %", "Writes since the value was set", "fields by the age of their value"),
+              (differences, "R minus", OTHERS, "user turn {}", TURNS, "JGA of R minus this arm, points", "User turns so far", "lead of R by user turn"))
     fig, axes = new_axes(4, (10.5, 7.2), rows=2)
-    kinds = (("user turn {}", TURNS, "JGA, %", "User turns so far", "JGA by the number of the user turn"),
-             ("value set {} writes ago", AGES, "Filled fields that are right, %", "Writes since the value was set", "Single fields by the age of their value"))
-    for ax, (task, (words, bins, y, x, title)) in zip(axes, ((t, k) for t in (MULTIWOZ, SGD) for k in kinds)):
-        for shift, arm in enumerate(ARMS):
-            rows = [pick(scores, benchmark=TITLE[task], subset=words.format(label(*b)), arm=SHORT[arm]) for b in bins]
-            places = [(i + 0.05 * (shift - 2), r) for i, r in enumerate(rows) if r]
+    for ax, (task, (rows, key, arms, words, bins, y, x, title)) in zip(axes, ((t, p) for t in (MULTIWOZ, SGD) for p in panels)):
+        for shift, arm in enumerate(arms):
+            found = [pick(rows, benchmark=TITLE[task], subset=words.format(label(*b)), **{key: SHORT[arm]}) for b in bins]
+            places = [(i + 0.06 * (shift - len(arms) / 2), r) for i, r in enumerate(found) if r]
             if places:
                 ax.plot([p for p, _ in places], [r["mean"] for _, r in places], **LINE | look[arm])
                 ax.vlines([p for p, _ in places], [r["low"] for _, r in places], [r["high"] for _, r in places], color=look[arm]["color"], linewidth=1, alpha=0.6)
+        if key == "R minus":
+            ax.axhline(0, color=MUTED, linewidth=1)
         ax.set(title=f"{TITLE[task]}: {title}", xticks=range(len(bins)), xticklabels=[label(*b) for b in bins], xlabel=x, ylabel=y)
-        ax.set_ylim(bottom=0)
     from matplotlib.lines import Line2D
 
     order = (C, R, RMT, GATED, FIXED)
@@ -359,7 +360,7 @@ def main():
         write_csv(out / f"{name}.csv", [{k: round(v, 4) if isinstance(v, float) else v for k, v in r.items()} for r in rows])
     for part in parts:
         write_predictions(part, out / f"predictions_{part.task}.jsonl.xz")
-    draw(scores, out / "figure.png")
+    draw(scores, differences, out / "figure.png")
 
     show = lambda rows: table(rows, list(dict.fromkeys(k for r in rows for k in r)))
     breakdown = lambda r: r["benchmark"] != "Series" and not r["subset"].startswith(("user turn", "value set"))
@@ -377,7 +378,7 @@ def main():
              "## Dialogue breakdown", "",
              "Qualifying: the turn keeps a filled field, fills one that never had a value, and changes nothing else. Kept, new and changed fields are averaged within a turn or frame first. "
              "Filled and empty fields are those with and without a value in the reference.", "", show(wide(scores, "arm", ARMS, breakdown)),
-             show(wide(differences, "R minus", OTHERS, breakdown, signed=True)), "![JGA by turn and fields by age](figure.png)", ""]
+             show(wide(differences, "R minus", OTHERS, breakdown, signed=True)), "![Filled fields by the age of their value, and the lead of R in joint goal accuracy by user turn](figure.png)", ""]
     if split == "test" and any(r["benchmark"] == "Series" for r in scores):
         lines += ["## Series: five edits to different facts or to one", "",
                   "6,000 new documents with 6, 8 or 16 facts. H × E is the chance that a random untouched and a random changed fact are both right, a different number from the sampled-pair score of the earlier study. "
