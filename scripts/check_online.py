@@ -7,7 +7,8 @@ alignment   A second parser, which shares no code with recall/dialogue.py, finds
 leakage     Replacing everything after user turn t, from the reply S_t on, and all labels leaves the memories up to turn t the same bit for bit.
 writes      The writer handles one row per user turn, also where a turn has two services.
 scorers     The saved validation scores are those of the official DSTC8 program (SGD) and of a second implementation (MultiWOZ).
-selection   The saved validation answers have exactly the score and the loss that chose the epoch, so scoring a run repeats what its training saw.
+selection   The saved validation answers have exactly the scores and counts that chose the epoch, so scoring a run repeats what its training saw. The loss
+            may differ by 1e-7: the GPU adds the token losses of an answer in no fixed order, which now and then moves the last saved digit of a row.
 blends      With all weight on the new vector, both blends give the memories of Coconut bit for bit, with the weights of the trained Coconut.
 pairs       The two conditions of the Series share document, incoming values, last event, questions and answers, and no document is in another split.
 """
@@ -162,8 +163,9 @@ def scored_again(task, seed):
         run = runs.folder(runs.load(ROOT / f"configs/recall_{task}.yaml"), "state", arm, seed)
         chosen, counts = json.loads((run / "selection.json").read_text())["selected"], json.loads((run / "eval" / "val_counts.json").read_text())
         found = stream_score(data.read_rows(run / "eval" / "val.jsonl"), counts)
-        assert found == {k: chosen[k] for k in found}, f"{task} {arm}: chosen with {chosen}, saved answers give {found}"
-        out[arm] = {k: chosen[k] for k in ("epoch", "score", "nll")}
+        loss = found["nll"] - chosen["nll"]
+        assert all(found[k] == chosen[k] for k in found if k != "nll") and abs(loss) < 1e-7, f"{task} {arm}: chosen with {chosen}, saved answers give {found}"
+        out[arm] = {k: chosen[k] for k in ("epoch", "score", "nll")} | {"loss_of_saved_answers_differs_by": loss}
     return out
 
 
