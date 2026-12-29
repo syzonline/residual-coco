@@ -4,10 +4,12 @@ Does carrying the raw, unnormalized state from one latent slot to the next impro
 what crosses the boundary between consecutive latent slots, and runs the interventions needed to explain any difference. "Residual Coconut" is a working
 name, not a priority claim.
 
-**Not on GSM8K. It does when one vector is all that is left of a text.** Both answers come from GPT-2 small:
+**Not on GSM8K. It does when one vector is all that is left of a text or a dialogue. On dialogues a learned gate does better still.** All answers come from GPT-2 small:
 
-- **Study 3: online state tracking** (running). One vector follows a whole dialogue on MultiWOZ 2.4 and SGD, or a series of edits, and nothing is read
-  again. Residual Coconut against Coconut, a one-vector RMT and two blends. Specification:
+- **Study 3: online state tracking** (finished, [summary](results/recall/online_memory/SUMMARY.md)). One vector follows a whole dialogue and nothing is read again. In joint goal
+  accuracy Residual Coconut leads Coconut by 3.1 points [2.3, 3.8] on MultiWOZ 2.4 and by 1.1 [0.8, 1.3] on SGD, over three seeds, and it also leads a one-vector RMT on both. But a
+  learned gate between the old and the new vector is better on both, by 0.8 points [0.1, 1.5] and 2.0 [1.7, 2.2], and a fixed average of the two is better on SGD. Residual Coconut
+  keeps old values better than Coconut and is worse on values that change. Specification:
   [03-Residual-Coconut-Online-Memory.md](03-Residual-Coconut-Online-Memory.md). Design and predictions:
   [results/recall/online_memory/DESIGN.md](results/recall/online_memory/DESIGN.md).
 - **Study 2: restricted recall** (finished, [summary](results/recall/SUMMARY.md)). A text is reduced to one vector before the question arrives. After six slots
@@ -43,6 +45,7 @@ bash scripts/run_online.sh check                                     # alignment
 GPUS=0 SEEDS="29 43" bash scripts/run_online.sh train
 GPUS=0 SEEDS="17 29 43" bash scripts/run_online.sh test              # stops unless the epoch of every run is chosen
 bash scripts/run_online.sh report                                    # tables from saved predictions, no GPU
+python scripts/explore_online.py                                     # numbers looked at after the test, from the trained models
 ```
 
 `GPUS=0,0,0` trains three runs side by side on one 48 GB card. A dialogue run needs up to 14 GB.

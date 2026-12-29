@@ -2,7 +2,7 @@
 
 Study 02, restricted recall. Status on 2026-12-29. All models are GPT-2 small, and the main comparisons have three seeds. Each test set was opened after the last training run of its task, with one exception: the second training on several changes
 was planned from the test results of the first and is scored on the same documents.
-Questions, predictions and every change of the recipe are in [DESIGN.md](DESIGN.md). Study 01, on GSM8K, is in [../SUMMARY.md](../SUMMARY.md).
+Questions, predictions and every change of the recipe are in [DESIGN.md](DESIGN.md). Study 01, on GSM8K, is in [../SUMMARY.md](../SUMMARY.md). Study 03 tests the same rule on real dialogues, against a learned gate as well: [online_memory/SUMMARY.md](online_memory/SUMMARY.md).
 
 ## In short
 
