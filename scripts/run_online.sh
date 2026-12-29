@@ -3,7 +3,7 @@
 # Rerun the same command after an interruption: finished work is skipped.
 #   bash scripts/run_online.sh prepare                              # both releases at pinned commits, their records, the new Series documents
 #   GPUS=0 SEEDS="17" bash scripts/run_online.sh train              # every arm on both dialogue sets and the Series baselines, validation only
-#   bash scripts/run_online.sh check                                # alignment, leakage, writes, scorers, blends, paired events
+#   bash scripts/run_online.sh check                                # alignment, leakage, writes, scorers, selection, blends, paired events
 #   GPUS=0 SEEDS="17 29 43" bash scripts/run_online.sh test         # the test sets, once the epoch of every run is chosen
 #   bash scripts/run_online.sh report                               # tables from saved predictions, no GPU
 # Coconut and Residual Coconut of the Series, and the warm-up of its baselines, come from the earlier study:

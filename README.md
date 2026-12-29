@@ -39,7 +39,7 @@ python -m pytest -q tests                                            # CPU only
 GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh start             # only if study 2 was not run: the warm-up of the Series ...
 GPUS=0 SEEDS="17 29 43" STUDIES=series bash scripts/run_recall.sh confirm   # ... and its C and R
 GPUS=0 SEEDS="17" bash scripts/run_online.sh train                   # 13 runs, validation only
-bash scripts/run_online.sh check                                     # alignment, leakage, writes, scorers, blends, paired events
+bash scripts/run_online.sh check                                     # alignment, leakage, writes, scorers, selection, blends, paired events
 GPUS=0 SEEDS="29 43" bash scripts/run_online.sh train
 GPUS=0 SEEDS="17 29 43" bash scripts/run_online.sh test              # stops unless the epoch of every run is chosen
 bash scripts/run_online.sh report                                    # tables from saved predictions, no GPU

@@ -26,6 +26,12 @@ def load(path, seed=None):
     return cfg
 
 
+def set_products(cfg):
+    """TF32, a faster FP32 product with fewer digits, for BF16 runs only. There the gate has the only FP32 products. An FP32 run stays in FP32 on
+    every GPU. Training and scoring both call this, so a run is scored with the products it was trained with."""
+    torch.backends.cuda.matmul.allow_tf32 = cfg["precision"] == "bf16"
+
+
 def study(cfg):
     return cfg["name"].removeprefix("recall_")
 
@@ -130,6 +136,7 @@ def load_trained(cfg, access, arm, seed):
     check_same(cfg, method, path)
     if json.loads((path / "run.json").read_text())["config"]["precision"] == "fp32":
         cfg["precision"] = "fp32"
+    set_products(cfg)
     model, tok = build(cfg, method, seed)
     load_weights(model, path / "best.pt", complete=True)
     return model.eval().requires_grad_(False), tok, method

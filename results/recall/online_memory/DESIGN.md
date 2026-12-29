@@ -146,4 +146,9 @@ Every later change is recorded below.
 
 ## Changes after the first run
 
-None so far.
+**Products of FP32 runs, 2026-12-29, before seeds 29 and 43.** The training program switched on TF32, a faster product with fewer digits, for every run. In a BF16 run only the gate computes FP32 products, so no other arm was affected. But the switch had two consequences:
+
+- The three new Series arms at seed 43 would have trained with TF32 products, although C and R of that seed were trained in FP32.
+- The gated blend was trained and selected with TF32 products and then scored without them. On the MultiWOZ validation set this gave 37.13% instead of 37.09% at seed 17. The other four arms repeat the score and the loss of their chosen epoch to the last digit.
+
+TF32 is now on in BF16 runs and off in FP32 runs, in training and in scoring. The training of BF16 runs does not change, so every finished run stays. Only the validation answers of the gated blend at seed 17 are computed again. The checks now also require that the saved answers of every arm reproduce the score and the loss that chose its epoch.

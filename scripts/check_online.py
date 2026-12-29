@@ -7,6 +7,7 @@ alignment   A second parser, which shares no code with recall/dialogue.py, finds
 leakage     Replacing everything after user turn t, from the reply S_t on, and all labels leaves the memories up to turn t the same bit for bit.
 writes      The writer handles one row per user turn, also where a turn has two services.
 scorers     The saved validation scores are those of the official DSTC8 program (SGD) and of a second implementation (MultiWOZ).
+selection   The saved validation answers have exactly the score and the loss that chose the epoch, so scoring a run repeats what its training saw.
 blends      With all weight on the new vector, both blends give the memories of Coconut bit for bit, with the weights of the trained Coconut.
 pairs       The two conditions of the Series share document, incoming values, last event, questions and answers, and no document is in another split.
 """
@@ -29,6 +30,7 @@ from checkpoints import DEVICE, autocast
 from config import RESULTS, find_asset, find_model
 from recall import data, runs
 from recall.dialogue import DIALOGUES, MULTIWOZ, SGD, dialogue_episodes, load_fields, stream_batch
+from recall.evaluate import stream_score
 from recall.model import Method
 
 ARMS = ("coconut", "residual", "online_rmt", "gated_blend", "fixed_blend")
@@ -154,6 +156,17 @@ def multiwoz_scores(seed, gold):
     return out
 
 
+def scored_again(task, seed):
+    out = {}
+    for arm in ARMS:
+        run = runs.folder(runs.load(ROOT / f"configs/recall_{task}.yaml"), "state", arm, seed)
+        chosen, counts = json.loads((run / "selection.json").read_text())["selected"], json.loads((run / "eval" / "val_counts.json").read_text())
+        found = stream_score(data.read_rows(run / "eval" / "val.jsonl"), counts)
+        assert found == {k: chosen[k] for k in found}, f"{task} {arm}: chosen with {chosen}, saved answers give {found}"
+        out[arm] = {k: chosen[k] for k in ("epoch", "score", "nll")}
+    return out
+
+
 def series_pairs():
     pools, rows = data.load_pools(), data.load_rows("series", "fresh")
     others = {data.signature(r) for task in data.TASKS for split in data.SPLITS for r in data.load_rows(task, split)}
@@ -180,6 +193,7 @@ def main():
         for arm, done in ((arm, job.result()) for arm, job in official.items()):
             assert done.returncode == 0, done.stderr[-2000:]
             report["scorers"][f"sgd_official_{arm}"] = json.loads(done.stdout)
+    report["selection"] = {task: scored_again(task, seed) for task in DIALOGUES}
     report["pairs"] = series_pairs()
     out = RESULTS / "recall" / "online_memory" / "checks.json"
     out.parent.mkdir(parents=True, exist_ok=True)

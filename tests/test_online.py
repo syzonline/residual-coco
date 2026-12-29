@@ -367,10 +367,15 @@ def test_a_seed_can_be_kept_in_fp32(small, monkeypatch):  # noqa: F811
     monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda **_: True)
     assert [runs.load(path, seed)["precision"] for seed in (None, 17, 43)] == ["bf16", "bf16", "fp32"]
     monkeypatch.setattr(runs, "DEVICE", "cpu")
+    products = torch.backends.cuda.matmul
+    products.allow_tf32 = True
     run(train, path, "state", "residual")
+    assert not products.allow_tf32  # FP32 means FP32, also on a GPU that offers a faster product with fewer digits
     cfg = runs.load(path) | {"precision": "bf16"}
+    runs.set_products(cfg)
+    assert products.allow_tf32
     runs.load_trained(cfg, "state", "residual", 17)
-    assert cfg["precision"] == "fp32"  # as it was trained
+    assert cfg["precision"] == "fp32" and not products.allow_tf32  # as it was trained
 
 
 # --------------------------------------------------------------------------------------------------- the fresh Series set

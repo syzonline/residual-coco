@@ -21,7 +21,7 @@ from recall.data import collate
 from recall.dialogue import DIALOGUES, read_parts, stream_batch, write_parts
 from recall.evaluate import training_episodes, validate
 from recall.model import ACCESS
-from recall.runs import build, check_same, facts, folder, load, load_start, method_of, resume_files, save
+from recall.runs import build, check_same, facts, folder, load, load_start, method_of, resume_files, save, set_products
 from train import lr_factor
 
 
@@ -102,7 +102,7 @@ def main():
         print(f"{out} is complete")
         return
     out.mkdir(parents=True, exist_ok=True)
-    torch.backends.cuda.matmul.allow_tf32 = True
+    set_products(cfg)
 
     model, tok = build(cfg, method, seed)
     start = load_start(cfg, model, seed, args.arm)
