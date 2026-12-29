@@ -305,7 +305,8 @@ delayed recall, +19.2 [18.3, 20.0] when one fact changes on the way, +15.9 [15.1
 ## 8. What is open
 
 **The main limitation: with several changes the memory was always read after the sixth slot.** So R can learn that the last step counts most, and that is where it improved most. Whether it could learn to replace a value at any step, for example if the number of
-slots varied in training, is not known. Nor is it known whether still more examples would close the gap in the last value.
+slots varied in training, is not known. Nor is it known whether longer training would close the gap in the last value.
+On validation documents R still gained 2.8, 5.5 and 5.4 points on it in the last epoch (seeds 17, 29, 43), C 3.6, 1.1 and 0.0.
 
 **The next experiment: a rule that can let go of one fact.** A rule that treats all facts alike has to trade the new against the old. StepDecay shows it: after five changes to one fact it gives the last value in 54% where R has 28%, but keeps the untouched
 fact in 53 instead of 64% (first training). A learned gate could fade only what an event replaces: `s_{t+1} = z_t + g_t (s_t − x_t − p_t)`, with g between 0 (C) and 1 (R) for each number of the vector, computed from the state and the event. It should keep the
