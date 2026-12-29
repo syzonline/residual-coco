@@ -1,0 +1,5 @@
+access,arm,seeds,run with the rule of,"both right, changes: 1","both right, changes: 2","both right, changes: 3","both right, changes: 5","kept, changes: 5","changed, changes: 5","old value, changes: 5"
+state,C,3,R,3.4889,3.5778,3.4222,3.3556,62.1333,5.2889,57.8444
+state,R,3,C,0.1778,0.1111,0.0444,0.0,0.1333,18.7556,0.3333
+state,StepDecay,3,C,23.5778,19.4889,14.8222,7.8444,11.5333,69.6,1.3778
+state,StepDecay,3,R,12.3556,11.8,11.5111,11.1111,59.2889,18.1333,45.6444

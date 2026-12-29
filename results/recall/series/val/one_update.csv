@@ -1,0 +1,19 @@
+access,arm,seeds,mean update used,its fact: new value,its fact: old value,other changed facts right,untouched fact right
+state,C,3,"nowhere, as trained",57.1289,8.0356,57.1289,35.7556
+state,C,3,at transition 1,0.1778,0.1333,66.2944,0.1556
+state,C,3,at transition 2,0.2222,0.3111,53.3167,0.2
+state,C,3,at transition 3,0.1556,0.3333,37.8278,0.2444
+state,C,3,at transition 4,0.2444,0.4444,21.0056,0.3556
+state,C,3,at transition 5,0.5778,0.3778,0.45,0.4444
+state,R,3,"nowhere, as trained",63.44,12.9911,63.44,56.0667
+state,R,3,at transition 1,0.0444,54.3778,75.9833,54.2222
+state,R,3,at transition 2,0.0,60.4444,66.6,58.9778
+state,R,3,at transition 3,0.0222,60.1556,66.1333,59.3111
+state,R,3,at transition 4,0.0,59.2222,65.9722,59.0
+state,R,3,at transition 5,0.0,58.1778,64.5389,60.1778
+state,StepDecay,3,"nowhere, as trained",59.0667,9.8844,59.0667,41.4
+state,StepDecay,3,at transition 1,0.0667,34.9556,72.8556,34.3111
+state,StepDecay,3,at transition 2,0.0444,37.0667,65.05,36.4222
+state,StepDecay,3,at transition 3,0.2889,21.6889,54.1,21.4444
+state,StepDecay,3,at transition 4,0.3556,4.5333,28.9278,4.9556
+state,StepDecay,3,at transition 5,0.4222,1.4444,2.2944,1.4667

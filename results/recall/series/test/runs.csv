@@ -1,0 +1,11 @@
+access,arm,seed,status,precision,device,commit,validation score by epoch,chosen epoch,updates,hours,"peak memory, GB"
+state,C,17,done,bf16,NVIDIA GeForce RTX 4090,7235330,21.2 / 26.4 / 30.6,3,4689,0.53,7.9
+state,C,29,done,bf16,NVIDIA GeForce RTX 4090,7235330,21.6 / 29.0 / 32.6,3,4689,0.54,7.9
+state,C,43,done,fp32,Tesla V100S-PCIE-32GB,7235330,18.9 / 25.8 / 28.3,3,4689,1.66,9.6
+state,R,17,done,bf16,NVIDIA GeForce RTX 4090,7235330,33.4 / 41.8 / 42.6,3,4689,0.54,7.9
+state,R,29,done,bf16,NVIDIA GeForce RTX 4090,7235330,37.6 / 45.2 / 46.6,3,4689,0.41,7.9
+state,R,43,done,fp32,Tesla V100S-PCIE-32GB,7235330,36.0 / 44.5 / 47.2,3,4689,1.51,9.6
+state,StepDecay,17,done,bf16,NVIDIA GeForce RTX 4090,7235330,25.9 / 32.0 / 36.7,3,4689,0.54,7.9
+state,StepDecay,29,done,bf16,NVIDIA GeForce RTX 4090,7235330,26.1 / 34.7 / 35.4,3,4689,0.41,7.9
+state,StepDecay,43,done,fp32,Tesla V100S-PCIE-32GB,7235330,22.8 / 30.1 / 36.2,3,4689,1.67,9.6
+full,Direct,17,done,bf16,NVIDIA GeForce RTX 4090,7235330,90.2 / 85.7 / 97.4,3,4689,0.42,9.6

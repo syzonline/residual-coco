@@ -8,7 +8,8 @@ name, not a priority claim.
 
 - **Study 2: restricted recall** (finished, [summary](results/recall/SUMMARY.md)). A text is reduced to one vector before the question arrives. After six slots
   Residual Coconut then answers 15.0 points more of the questions about random facts than Coconut [14.7, 15.3] and 6.1 points more of those about a SQuAD
-  sentence [5.4, 6.9], over three seeds. While the text can still be read there is no gain, and in a single vector no arm gets better with more slots.
+  sentence [5.4, 6.9], over three seeds. If five different facts change on the way, it still leads by 15.9 points [15.1, 16.6]. But if the same fact
+  changes five times, its last value is right less often than with Coconut: −34.4 points [−35.3, −33.5]. While the text can still be read there is no gain, and in a single vector no arm gets better with more slots.
   Specification: [02-Residual-Coconut-Restricted-Recall.md](02-Residual-Coconut-Restricted-Recall.md). Design, predictions and every change of the recipe:
   [results/recall/DESIGN.md](results/recall/DESIGN.md).
 - **Study 1: step decay on GSM8K** (finished, [summary](results/SUMMARY.md)). The first transition uses the full residual update, later ones fade back to plain Coconut.

@@ -1,0 +1,9 @@
+access,arm,seeds,changes,untouched fact: right,untouched fact: value of another change,untouched fact: another value of the document,untouched fact: anything else,changed fact: right,changed fact: its old value,changed fact: value of another change,changed fact: another value of the document,changed fact: anything else
+state,C,3,1,53.7,5.8222,29.5222,10.9556,61.8722,14.7889,0.0,15.0944,8.2444
+state,C,3,5,36.2333,32.1944,17.2056,14.3667,56.3278,8.4056,15.05,10.0833,10.1333
+state,R,3,1,71.4333,3.65,22.4833,2.4333,66.3667,17.2722,0.0,13.4278,2.9333
+state,R,3,5,55.9278,23.3333,16.35,4.3889,62.8722,13.3444,9.6111,10.1778,3.9944
+state,StepDecay,3,1,60.2222,5.3278,27.3278,7.1222,65.2556,14.5,0.0,14.0444,6.2
+state,StepDecay,3,5,42.1667,30.0778,16.7722,10.9833,58.8222,10.0,13.3167,9.6556,8.2056
+full,Direct,1,1,98.6667,0.1833,1.15,0.0,99.0,0.8333,0.0,0.1667,0.0
+full,Direct,1,5,97.1667,1.7333,1.1,0.0,98.75,0.6833,0.45,0.1167,0.0
