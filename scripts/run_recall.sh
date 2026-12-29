@@ -8,6 +8,7 @@
 #   GPUS=0 SEEDS="17" bash scripts/run_recall.sh own                 # C and R on delayed recall, each with its own warm-up
 #   GPUS=0 SEEDS="17" bash scripts/run_recall.sh edits               # every arm of the timed-edit task
 #   GPUS=0 SEEDS="17" bash scripts/run_recall.sh series              # every arm of the task with 1 to 5 changes in a row
+#   GPUS=0 SEEDS="17" bash scripts/run_recall.sh series_again        # C and R on it, trained with more changes to one and the same fact
 #   bash scripts/run_recall.sh prepare-text                          # SQuAD and the counterfactual pairs
 #   GPUS=0 SEEDS="17" bash scripts/run_recall.sh text                # the three SQuAD variants
 #   GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh confirm       # the core arms at every seed, then the test set
@@ -16,7 +17,7 @@
 #   SEEDS="17" bash scripts/run_recall.sh costs                      # time and memory of single documents, on a GPU that does nothing else
 #   bash scripts/run_recall.sh report                                # tables and figures from saved predictions, no training
 # Four runs fit side by side on one card: GPUS=0,0,0,0. STUDIES="static edits" limits confirm, test and costs to some studies,
-# and STUDIES=series does them for the changes in a row.
+# and STUDIES="series series_again" does them for the changes in a row.
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
@@ -66,7 +67,7 @@ case ${1:-} in
   own) for seed in $SEEDS; do cells static_own arms | while read -r _ arm; do
          echo "python -m recall.warmup --config configs/recall_static_own.yaml --seed $seed --arm $arm"; done; done | python scripts/pool.py
        for seed in $SEEDS; do cells static_own arms | train_cells static_own "$seed"; done | python scripts/pool.py ;;
-  edits|series) for seed in $SEEDS; do cells "$1" arms | train_cells "$1" "$seed"; done | python scripts/pool.py ;;
+  edits|series|series_again) for seed in $SEEDS; do cells "$1" arms | train_cells "$1" "$seed"; done | python scripts/pool.py ;;
   text) for seed in $SEEDS; do for study in short_squad short_squad_d2 squad_paragraph; do
           cells $study arms | train_cells $study "$seed"; done; done | python scripts/pool.py ;;
   confirm)
@@ -76,5 +77,5 @@ case ${1:-} in
   costs) for seed in $SEEDS; do for study in $STUDIES; do cells "$study" arms | score "$study" "$seed" cost; done; done | bash -e ;;
   parts) for split in val test; do echo "python -m recall.parts --split $split --seeds $SEEDS"; done | python scripts/pool.py ;;
   report) python -m recall.analyze && python -m recall.analyze --split test --overview ;;
-  *) sed -n '2,19p' "$0"; exit 1 ;;
+  *) sed -n '2,20p' "$0"; exit 1 ;;
 esac

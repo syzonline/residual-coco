@@ -312,7 +312,7 @@ def costs(model, tok, method, cfg, documents=30, warmup=5):
 
 
 def training_episodes(cfg, tok):
-    rows = load_rows(cfg["task"], "train", cfg.get("train_subset"))
+    rows = load_rows(cfg["task"], cfg.get("train_split", "train"), cfg.get("train_subset"))
     if cfg["task"] in VARIANTS:
         return [text_episode(tok, [r]) for r in rows]
     pools = load_pools()
@@ -326,7 +326,8 @@ def macro(correct, loads, chosen):
 
 def validate(model, tok, method, cfg):
     """The score that selects the epoch, at the primary budget: exact match on text, otherwise the mean over loads of uncued recall
-    or of joint success after an edit. With several changes, the mean over their number of getting fact a and the first change right."""
+    or of joint success after an edit. With several changes, the mean over their number of getting fact a and the first change right.
+    There, `again` is reported beside the score: both facts right, and the last value alone, after five changes to one fact."""
     if cfg["task"] in VARIANTS:
         rows = load_rows(cfg["task"], "val")
         found = answer(model, tok, method, rows, cfg, [cfg["primary_budget"]])
@@ -351,6 +352,9 @@ def validate(model, tok, method, cfg):
         out["keep_update"] = [round(macro((pred == gold)[:, i, at], loads, cfg["primary_loads"]), 4) for i in (0, 1)]
     if cfg["task"] == "series":
         out["by_changes"] = {n: round(macro(r, loads[: len(rows)], cfg["primary_loads"]), 4) for n, r in zip(CHANGES, np.split(right[:, at], len(CHANGES)))}
+        episodes = [series_episode(pools, r, TRANSITIONS, again=True, asked=[r["a"], r["changed"][-1]]) for r in rows]
+        right = ask(model, tok, method, episodes, cfg, [cfg["primary_budget"]])[0][..., 0] == [[q.answer[0] for q in e.queries] for e in episodes]
+        out["again"] = [round(macro(r, loads[: len(rows)], cfg["primary_loads"]), 4) for r in (right.all(1), right[:, 1])]
     return out
 
 

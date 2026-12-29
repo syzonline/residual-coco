@@ -63,31 +63,34 @@ class OneVector:
 @torch.no_grad()
 def compare(study, arm, seed, split):
     """Share of identical answers, and the recomputed score by K: recall, or the untouched and the changed fact both right. The change comes
-    before slot 3. In the series all five transitions bring one, and the answers about all six facts are compared."""
-    folder, records = WORKSPACE / "runs" / "recall" / study / "state" / arm / f"seed{seed}", WORKSPACE / "records" / "recall"
-    fixed, rows = json.loads((records / "pools.json").read_text())["fixed"], [json.loads(line) for line in (records / study / f"{split}.jsonl").open()]
+    before slot 3. In the series all five transitions bring one, to five facts or all to the last one, and the answers about all six facts are compared."""
+    folder, records, task = WORKSPACE / "runs" / "recall" / study / "state" / arm / f"seed{seed}", WORKSPACE / "records" / "recall", study.removesuffix("_again")
+    fixed, rows = json.loads((records / "pools.json").read_text())["fixed"], [json.loads(line) for line in (records / task / f"{split}.jsonl").open()]
     record = lambda k, v: [k, fixed["map"], v, fixed["end"]]
     tokens = lambda lists: torch.tensor(lists, device=DEVICE)
     model, saved, same, right = OneVector(load_model(folder / "best.pt"), fixed["map"]), np.load(folder / "eval" / f"{split}.npz"), [], {}
-    for load in {"static": (2, 4, 8, 16), "edits": (4, 8, 16), "series": (6, 8, 16)}[study]:
+    for load in {"static": (2, 4, 8, 16), "edits": (4, 8, 16), "series": (6, 8, 16)}[task]:
         for at in np.array_split(np.array([i for i, r in enumerate(rows) if r["load"] == load]), 4):
             part = [rows[i] for i in at]
             documents = tokens([[fixed["head"], fixed["neutral"], fixed["end"], *(x for kv in zip(r["keys"], r["values"]) for x in record(*kv)), BOT] for r in part])
             asked = lambda which: tokens([r["keys"][i] for r, i in zip(part, which)])
-            if study == "static":
+            if task == "static":
                 target = [r["queries"][0] for r in part]
                 gold = np.array([r["values"][i] for r, i in zip(part, target)])
                 for b, K in enumerate(saved["uncued.budgets"].tolist()):
                     got = model.read(model.write(documents, K, CARRY[arm], {}), asked(target))
                     same.append(got == saved["uncued.pred"][at, 0, b])
                     right.setdefault(K, {}).setdefault(load, []).append(got == gold)
-            elif study == "series":
-                events = {t: tokens([[fixed["update"], *record(r["keys"][r["changed"][t - 1]], r["new"][t - 1])] for r in part]) for t in range(1, 6)}
-                memory = model.write(documents, 6, CARRY[arm], events)
-                got = np.stack([model.read(memory, asked([[r["a"], *r["changed"]][fact] for r in part])) for fact in range(6)], 1)
-                same.append((got == saved["several.pred"][at, -1]).ravel())
-                good = got == np.array([[r["values"][r["a"]], *r["new"]] for r in part])
-                right.setdefault(6, {}).setdefault(load, []).append(good[:, 0] & good[np.arange(len(part)), [r["turns"][0] for r in part]])
+            elif task == "series":
+                for world, label in (("several", 6), ("again", "6, one fact")):
+                    hit = lambda r, t: r["changed"][t - 1 if world == "several" else 4]
+                    events = {t: tokens([[fixed["update"], *record(r["keys"][hit(r, t)], r["new"][t - 1])] for r in part]) for t in range(1, 6)}
+                    memory = model.write(documents, 6, CARRY[arm], events)
+                    got = np.stack([model.read(memory, asked([[r["a"], *r["changed"]][fact] for r in part])) for fact in range(6)], 1)
+                    same.append((got == saved[f"{world}.pred"][at, -1]).ravel())
+                    second, gold = [r["turns"][0] if world == "several" else 5 for r in part], np.array([r["new"] for r in part])
+                    good = got[np.arange(len(part)), second] == gold[np.arange(len(part)), np.array(second) - 1]
+                    right.setdefault(label, {}).setdefault(load, []).append(good & (got[:, 0] == [r["values"][r["a"]] for r in part]))
             else:
                 memory = model.write(documents, 6, CARRY[arm], {3: tokens([[fixed["update"], *record(r["keys"][r["b"]], r["new"])] for r in part])})
                 a, b = (model.read(memory, asked([r[q] for r in part])) for q in ("a", "b"))
@@ -126,7 +129,7 @@ def compare_text(study, arm, seed, split, questions=500):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--study", choices=["static", "edits", "series", "short_squad"], required=True)
+    parser.add_argument("--study", choices=["static", "edits", "series", "series_again", "short_squad"], required=True)
     parser.add_argument("--split", choices=["val", "test"], required=True)
     parser.add_argument("--seed", type=int, required=True)
     args = parser.parse_args()

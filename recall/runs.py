@@ -11,7 +11,7 @@ from recall.model import Method, RecallModel
 
 # Settings that decide what a run learns. A finished run is only reused if they are unchanged. The precision follows the GPU and
 # is recorded with each run, so all arms of one seed have to be trained on the same kind of GPU.
-TRAINING = ("model", "tuning", "task", "train_subset", "epochs", "batch_size", "lr", "warmup_frac", "weight_decay", "grad_clip",
+TRAINING = ("model", "tuning", "task", "train_split", "train_subset", "epochs", "batch_size", "lr", "warmup_frac", "weight_decay", "grad_clip",
             "budgets", "step_decay_gamma", "slot_input", "visible_slots", "start")
 
 

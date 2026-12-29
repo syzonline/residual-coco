@@ -162,3 +162,30 @@ Two test-time checks go with it. The finished weights are also run with the carr
 **Added to the report after the validation scores of seeds 17 and 29, before the test set was opened.** On validation R often gives an earlier value of a fact that keeps changing. So a new table shows which of its values the answer is, and the figure shows its last value beside the same last change after changes to other facts. No score, endpoint or prediction changed.
 
 One correction applies to all reports. Two averages that are equal can differ by 1e-17 on a computer, and the number of documents where one arm is better counted that as a win. Only this number changes: for `all facts` in this task, and for F1 on SQuAD, where it moves by 1 to 5 questions out of several thousand.
+
+## Follow-up: the same task with more repeated changes in training
+
+Written on 2026-12-28, before the first run with this training file. All results above were known.
+
+**Question.** After five changes to one fact, R gives its last value in 28% of the cases and C in 62%. But only 2.2% of the training questions asked for a fact that had changed more than once. Can R not replace a fact several times, or did it only see too few examples?
+
+**Training** (`recall_series_again`). The same 100,000 documents in the same order, with the same records, new values and transitions. In five of nine documents that changed several facts, all changes now hit one fact, the one whose turn comes last. So half of the documents change one fact again and again (before: 18.75%), a quarter change several facts (before: 56.25%), and a quarter have a single change, as before. A fact that changes again and again is now always among the four questions. That makes 12.5% of all questions instead of 2.2%. The start, the epochs, the batches and the two rules stay as they were.
+
+**Arms.** C and R at seeds 17, 29 and 43, each seed on the same GPU as before.
+
+**Choice of the epoch.** As before, on validation documents with changes to different facts. So the endpoint below has no part in it. After each epoch the log now also shows the scores after five changes to one fact. They tell whether an arm is still improving when the training ends.
+
+**Test documents.** The same as before, so the two trainings can be compared document by document. They have been scored once, and this experiment was planned from those results. Nothing is tuned on them.
+
+**Primary endpoint.** R − C, both facts right after five changes to one fact, mean over N=6, 8, 16. With the first training it was −12.5 points [−13.3, −11.7].
+
+| # | Prediction | Reason |
+|---|---|---|
+| 10 | R gives the last value after five changes to one fact more often than with the first training | After a single change R rarely falls back to the old value, in 17% of the answers against 15% in C. It hardly ever practised to do this again and again |
+| 11 | In this last value R stays behind C, but by less than half of the old 34.4 points | R has to cancel every earlier value. C only has to leave it out |
+| 12 | In the primary endpoint R is no longer behind C | R keeps the untouched fact more often, 63 against 47%. That can make up for a smaller gap |
+| 13 | With five changes to different facts R stays ahead of C | The rule that keeps them is the same, though there are fewer examples of this kind |
+
+10 and 13 count as supported as above: the interval excludes zero and every seed has the same sign. 11 is supported if the interval of the gap lies between −17.2 and 0, and 12 if the interval of the endpoint does not lie below zero.
+
+**What would change the reading.** If 10 to 12 hold, R can learn to replace a fact, and the first training was short of examples. If R stays behind in the primary endpoint and the gap in the last value stays above half of the old one, the sum is in the way. The next step is then a learned gate on the carried state. Anything in between is reported as that: R learns it in part. All of this holds for this amount of training.

@@ -34,6 +34,7 @@ A document is written into a memory, optional events update it, and only then th
 | `recall_static` | N random key-value records, one is asked for |
 | `recall_edits` | one record is overwritten between two slots, another one has to survive |
 | `recall_series` | one, two, three or five records are overwritten one after another, another one has to survive |
+| `recall_series_again` | `recall_series`, trained with half of the documents changing one and the same record every time |
 | `recall_short_squad`, `recall_short_squad_d2`, `recall_squad_paragraph` | SQuAD questions about one sentence, three sentences or a paragraph |
 | `recall_static_k2`, `recall_static_k6` | `recall_static` trained with two or with six slots only |
 | `recall_static_long` | `recall_static` with nine epochs instead of three |
@@ -51,10 +52,11 @@ GPUS=0 SEEDS="17" bash scripts/run_recall.sh fixed                   # C and R o
 GPUS=0 SEEDS="17" bash scripts/run_recall.sh own                     # C and R on delayed recall, each with its own warm-up
 GPUS=0 SEEDS="17" bash scripts/run_recall.sh edits                   # timed edits
 GPUS=0 SEEDS="17" bash scripts/run_recall.sh series                  # several changes in a row
+GPUS=0 SEEDS="17" bash scripts/run_recall.sh series_again            # C and R on it, trained with more changes to the same record
 bash scripts/run_recall.sh prepare-text                              # downloads SQuAD and the counterfactual pairs
 GPUS=0 SEEDS="17" bash scripts/run_recall.sh text
 GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh confirm           # the core arms at every seed, then the test set
-GPUS=0 SEEDS="17 29 43" STUDIES=series bash scripts/run_recall.sh confirm   # the same for several changes in a row
+GPUS=0 SEEDS="17 29 43" STUDIES="series series_again" bash scripts/run_recall.sh confirm   # the same for several changes in a row
 GPUS=0 SEEDS="17" STUDIES="static_k2 static_k6 static_long static_own" bash scripts/run_recall.sh test   # other finished runs on the test set
 GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh parts             # delayed recall: what a slot passes on and what it adds
 SEEDS="17" bash scripts/run_recall.sh costs                          # time and memory of single documents, on an idle GPU

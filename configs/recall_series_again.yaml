@@ -1,0 +1,7 @@
+# Can R learn to replace a fact, or did it only see too few examples? recall_series with repeated changes in half of the training documents.
+inherit: recall_series.yaml
+train_split: train_again         # the same documents, turns and values, see more_repeats in recall/data.py
+arms:
+  state: [coconut, residual]
+core:                            # repeated at every seed
+  state: [coconut, residual]

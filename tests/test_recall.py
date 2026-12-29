@@ -305,6 +305,26 @@ def test_series_worlds_and_answers_by_hand():
     assert [(q.tokens[0], q.answer[0]) for q in asked] == [(11, 35), (15, 32), (10, 26), (12, 28)]
 
 
+def test_more_repeats_switch_documents_and_ask_for_the_fact():
+    big = POOLS | {"keys": list(range(100, 4196)), "values": list(range(5000, 5256))}
+    rows, _ = data.train_rows("series", big, 1440, set())
+    more, cells = data.more_repeats(rows), lambda made: Counter((r["load"], r["n"], r["again"]) for r in made)
+    assert set(cells(rows).values()) == {120, 90, 30} and set(cells(more).values()) == {120, 80, 40}  # with several changes, 1 of 4 and then 2 of 3
+    assert all({k: v for k, v in a.items() if k not in ("again", "asked")} == {k: v for k, v in b.items() if k not in ("again", "asked")} for a, b in zip(rows, more))
+    assert not any(a["again"] and not b["again"] for a, b in zip(rows, more)) and all(a == b for a, b in zip(rows, more) if not b["again"])
+    for a, b in zip(rows, more):
+        episode = data.series_train_episode(big, b)
+        hit = [e[1] for e in episode.events.values()]  # the key of each event
+        assert len(b["asked"]) == len(set(b["asked"])) == 4 and len(set(b["asked"]) - set(a["asked"])) <= b["again"]
+        if b["again"]:  # the last event of the document gives the answer to one of its questions
+            assert len(hit) == b["n"] and set(hit) == {b["keys"][data.repeated(b)]}
+            assert [q.answer for q in episode.queries if q.tokens[0] == hit[0]] == [[episode.events[max(episode.events)][3]]]
+        else:
+            assert len(set(hit)) == b["n"] and data.repeated(b) is None
+    documents, questions = data.share_of_repeats(more)
+    assert (documents, questions) == (50, 12.5) and data.share_of_repeats(rows)[0] == 18.75 and data.share_of_repeats(rows)[1] < 3
+
+
 @pytest.mark.parametrize("access", ["state", "full"])
 def test_changes_at_different_transitions_share_a_batch(recall, access):
     worlds = [series_episode(POOLS, SERIES, n) for n in (0, *CHANGES)] + [series_episode(POOLS, SERIES, 3, again=True)]
@@ -524,12 +544,31 @@ def test_series_runs(small, access, arm):
     right = [[p[0] == r["values"][r["a"]] and p[r["turns"][0]] == r["new"][r["turns"][0] - 1] for p in worlds[1:]] for r, worlds in zip(rows, got["several.pred"])]
     chosen = json.loads((out / "selection.json").read_text())["selected"]
     assert chosen["score"] == pytest.approx(np.mean(right)) and [chosen["by_changes"][str(n)] for n in CHANGES] == pytest.approx(np.mean(right, 0), abs=1e-4)
+    last = [[p[2][0] == r["values"][r["a"]] and p[2][5] == r["new"][4], p[2][5] == r["new"][4]] for r, p in zip(rows, got["again.pred"])]  # five changes to one fact
+    assert chosen["again"] == pytest.approx(np.mean(last, 0), abs=1e-4)
     state = access == "state"
     assert ("shared_5.pred" in got) == ("motion_one" in got) == ("run_as_coconut.pred" in got) == state and ("run_as_residual.pred" in got) == (arm == "residual_step_decay")
     if state:
         assert got["shared_3.pred"].shape == (7, 1, 6) and got["motion"].shape == got["motion_one"].shape == (7, 6, 6)
         assert not np.allclose(got["run_as_coconut.nll"], got["several.nll"])
     assert cost_of(run, path, access, arm)["write_passes"] == (1 + 5)
+
+
+def test_series_again_trains_on_its_own_file(small, monkeypatch):
+    run, config = small
+    path, read = config("series_again", "series", "[6]", "[]", "[6]"), []
+    path.write_text(path.read_text() + "train_split: train_again\n")
+    load_rows = evaluate.load_rows
+    monkeypatch.setattr(evaluate, "load_rows", lambda *args: read.append(args[:2]) or load_rows(*args))
+    run(train, path, "state", "residual")
+    assert read[0] == ("series", "train_again") and set(read[1:]) == {("series", "val")}
+    episodes = evaluate.training_episodes(runs.load(path), Words())
+    assert Counter(e.meta["again"] for e in episodes)[True] > 90 / 3 and [e.group_id for e in episodes] == [r["id"] for r in data.load_rows("series", "train")]
+    folder = runs.folder(runs.load(path), "state", "residual", 17)
+    assert folder.parts[-4] == "series_again" and json.loads((folder / "run.json").read_text())["settings"]["train_split"] == "train_again"
+    path.write_text(path.read_text().replace("train_split: train_again\n", ""))
+    with pytest.raises(SystemExit, match="train_split"):
+        run(evaluate, path, "state", "residual", "--split", "val")
 
 
 START = """start: {{lr: 1.0e-3, batch_size: 4, updates: {updates}, loads: [2, 4], keys: 4, next_below: {below}, validate_every: 40}}

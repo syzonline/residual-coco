@@ -1,6 +1,7 @@
 """Episodes of the restricted-recall study: token pools, the three synthetic tasks, serialization and batching.
 
-    python -m recall.data        # writes records/recall/pools.json and {static,edits,series}/{train,val,test}.jsonl with summary.json
+    python -m recall.data        # writes records/recall/pools.json and {static,edits,series}/{train,val,test}.jsonl with summary.json,
+                                 # and series/train_again.jsonl for recall_series_again
 
 An episode holds what the model receives, in this order: a document, events that arrive at single transitions, and queries that arrive
 after the write. Each query is read on its own. Roles, old values and twins are evaluation metadata and never reach the model.
@@ -251,6 +252,33 @@ def train_rows(task, pools, n, seen):
     return [rows[i] for i in rng.permutation(n)], redrawn
 
 
+def repeated(row):
+    """The record that every change of this training document hits, or None if each change hits another one."""
+    return row["changed"][max(row["turns"][: row["n"]]) - 1] if row["again"] else None
+
+
+def more_repeats(rows):
+    """The training documents of the series, but in half of them all changes hit one fact, and that fact is always asked for.
+
+    For this, five of nine documents with changes to several facts are switched. Records, values, turns and the order of the documents stay.
+    """
+    met, out = Counter(), []
+    for r in rows:
+        if r["n"] > 1 and not r["again"]:
+            met[r["load"], r["n"]] += 1
+            r = r | {"again": met[r["load"], r["n"]] % 9 < 5}
+        if r["again"] and repeated(r) not in r["asked"]:
+            r = r | {"asked": [repeated(r), *r["asked"][1:]]}
+        out.append(r)
+    return out
+
+
+def share_of_repeats(rows):
+    """Percent of the documents whose changes all hit one fact, and percent of all questions that ask for such a fact."""
+    asked = sum(repeated(r) in r["asked"] for r in rows if r["again"])
+    return [round(100 * n / of, 2) for n, of in ((sum(r["again"] for r in rows), len(rows)), (asked, sum(len(r["asked"]) for r in rows)))]
+
+
 def prepare(task, pools, tok, n_train=100000):
     seen, held_out = set(), {}
     for split in ("val", "test"):
@@ -267,6 +295,10 @@ def prepare(task, pools, tok, n_train=100000):
         "pools": {k: len(v) for k, v in pools.items() if k != "fixed"},
         "examples": [show(e, tok) for e in episodes[:3]],
     }
+    if task == "series":
+        again = more_repeats(rows)
+        write_rows(FOLDER / task / "train_again.jsonl", again)
+        summary["repeated_changes_percent_of_documents_and_questions"] = {"train": share_of_repeats(rows), "train_again": share_of_repeats(again)}
     (FOLDER / task / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))
 
