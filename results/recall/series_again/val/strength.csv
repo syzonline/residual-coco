@@ -1,0 +1,9 @@
+training,arm,seeds,sum of the updates,value of change 1,value of change 2,value of change 3,value of change 4,value of change 5,value in the document,none of these,untouched fact right,"size of updates 1 to 5, document part"
+first,R,3,as trained,10.5111,11.9778,12.2667,16.2222,28.8,5.3111,14.9111,63.4222,8.3 / 7.0 / 7.2 / 7.8 / 9.3
+first,R,3,last update × 1.45,4.6667,4.8889,4.4,6.2444,69.4444,2.4444,7.9111,59.1333,
+first,R,3,last update × 0.69,13.1333,16.1333,16.8889,21.8889,8.2444,6.2444,17.4667,63.4444,
+first,R,3,third update × 2,1.7556,2.4444,80.1556,3.0222,6.1333,1.2222,5.2667,56.6667,
+this one,R,3,as trained,1.5333,2.1111,3.6889,6.7778,80.1778,1.7556,3.9556,59.6222,9.0 / 7.3 / 7.9 / 8.4 / 14.0
+this one,R,3,last update × 1.45,0.0444,0.0889,0.2,0.2889,99.0,0.1111,0.2667,54.9556,
+this one,R,3,last update × 0.69,5.8889,7.6444,12.8,20.9778,34.0,5.8889,12.8,61.8,
+this one,R,3,third update × 2,0.5333,0.5556,61.8667,2.3556,31.2222,0.6222,2.8444,54.6889,

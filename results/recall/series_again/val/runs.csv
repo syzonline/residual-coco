@@ -1,0 +1,7 @@
+access,arm,seed,status,precision,device,commit,validation score by epoch,chosen epoch,updates,hours,"peak memory, GB","five changes to one fact, by epoch: both right","five changes to one fact, by epoch: last value"
+state,C,17,done,bf16,NVIDIA GeForce RTX 4090,a7f8d40,19.2 / 23.9 / 27.5,3,4689,0.55,7.9,34.3 / 38.6 / 44.9,89.3 / 90.2 / 93.8
+state,C,29,done,bf16,NVIDIA GeForce RTX 4090,a7f8d40,22.8 / 26.5 / 29.6,3,4689,0.55,7.9,38.3 / 39.3 / 45.0,92.7 / 90.5 / 91.6
+state,C,43,done,fp32,Tesla V100S-PCIE-32GB,a7f8d40,18.4 / 23.9 / 27.3,3,4689,1.12,9.6,34.3 / 38.1 / 41.8,89.9 / 91.5 / 91.5
+state,R,17,done,bf16,NVIDIA GeForce RTX 4090,a7f8d40,29.6 / 37.0 / 38.7,3,4689,0.55,7.9,42.6 / 45.5 / 46.9,72.8 / 77.4 / 80.2
+state,R,29,done,bf16,NVIDIA GeForce RTX 4090,a7f8d40,35.5 / 38.1 / 43.0,3,4689,0.55,7.9,40.9 / 46.1 / 50.3,68.4 / 76.3 / 81.8
+state,R,43,done,fp32,Tesla V100S-PCIE-32GB,a7f8d40,27.6 / 32.5 / 39.5,3,4689,1.12,9.6,36.9 / 43.1 / 45.5,67.5 / 73.1 / 78.5

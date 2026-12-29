@@ -1,12 +1,14 @@
 # Where the residual helps Coconut
 
-Study 02, restricted recall. Status on 2026-12-28. All models are GPT-2 small, and the main comparisons have three seeds. Each test set was opened after the last training run of its task.
+Study 02, restricted recall. Status on 2026-12-29. All models are GPT-2 small, and the main comparisons have three seeds. Each test set was opened after the last training run of its task, with one exception: the second training on several changes
+was planned from the test results of the first and is scored on the same documents.
 Questions, predictions and every change of the recipe are in [DESIGN.md](DESIGN.md). Study 01, on GSM8K, is in [../SUMMARY.md](../SUMMARY.md).
 
 ## In short
 
-**The residual helps when the slots cannot look up again what they have to remember, as long as no fact is replaced more than once.** Here one vector is all that is left of a document
-when the question arrives. After six slots Residual Coconut (R) beats Coconut (C) at every seed in the first four rows, and loses at every seed in the last one:
+**The residual helps when the slots cannot look up again what they have to remember. Its weak point is a fact that is replaced again and again. Training with many such cases repairs that only in part.**
+Here one vector is all that is left of a document when the question arrives. After six slots Residual Coconut (R) beats Coconut (C) at every seed in the first four rows and loses at every seed in the fifth. With many such cases in training (last row) it is ahead there
+too, but only because it keeps the unchanged fact better. The last value alone is still right less often than in C (point 3).
 
 | Test set, six slots | C | R | R − C, points | Per seed |
 |---|---|---|---|---|
@@ -15,11 +17,12 @@ when the question arrives. After six slots Residual Coconut (R) beats Coconut (C
 | **Five edits:** five facts changed, one at every step. One of them and an unchanged one, both right, % | 21.3 | 37.1 | **+15.9** [15.1, 16.6] | +15.0 / +16.1 / +16.5 |
 | **Short SQuAD:** a question about one sentence, exact match, % | 12.9 | 19.0 | **+6.1** [5.4, 6.9] | +6.4 / +6.0 / +6.0 |
 | **One fact changed five times:** its last value and an unchanged fact, both right, % | 30.9 | 18.4 | **−12.5** [−13.3, −11.7] | −14.5 / −14.7 / −8.2 |
+| **The same, after training with more of these cases** | 42.7 | 47.3 | **+4.6** [3.6, 5.4] | +3.4 / +6.8 / +3.5 |
 
 1. **Why.** C writes its whole memory anew at every slot and loses a part of it each time. R adds to the old state, so what is stored stays in it.
 2. **R can keep and write at every step.** Its lead is +15.9 points with a change at every step and +15.0 with a single one. So it does not come from steps without news.
-3. **R adds, it does not replace.** If one fact changes five times, C gives its last value in 62% and R in 28%. R rarely falls back to the value in the document (5%), but it mixes up the changes.
-4. **StepDecay is the safer middle.** It is 5.0 points above C [4.2, 5.7] with five changes to different facts and level with C with five changes to one (−0.5 [−1.3, 0.3]).
+3. **R adds, it does not replace.** If one fact changes five times, C gives its last value in 62% and R in 28%. After training with many such cases it is 92 and 79%. But even then R's updates do not remove the old value. The last one is only written louder than the others (section 3), and R stays far behind C if quiet steps follow the last change.
+4. **StepDecay is the safer middle if such cases are rare in training.** It is 5.0 points above C [4.2, 5.7] with five changes to different facts and level with C with five changes to one (−0.5 [−1.3, 0.3]). It has not been trained with many of them yet.
 5. **It is more than a copy.** Identity never changes its state. It keeps facts best, but takes in 0% of the changes. R takes in 96%.
 6. **More slots do not help a single vector.** Every rule is best with one slot. R only loses less on the way to six.
 7. **While the text can still be read, there is no gain.** R − C is then −0.6 points [−1.5, 0.3] in the edit task, 0.0 [−0.7, 0.7] on SQuAD (one seed each) and
@@ -47,7 +50,8 @@ A document is read once and leaves a state $s_1$. Each *slot* reads the normaliz
 | Short SQuAD | the sentence that contains the answer | the SQuAD question |
 
 **Training.** GPT-2 small is fine-tuned in full for three epochs, with the same batches for every arm of a seed. The synthetic tasks start from a warm-up that all arms share, because
-without any warm-up every one-vector arm stays at chance. This and every other change was decided on validation data.
+without any warm-up every one-vector arm stays at chance. For the task with several changes C and R were trained a second time, with more documents that change one fact again and again.
+The changes of the recipe were decided on validation data.
 
 ## 2. Results
 
@@ -114,6 +118,48 @@ half of the training questions asked for the fact of the event. Here every fact 
   is level with C (−0.5 [−1.3, 0.3]). It gives the last value itself less often than C (−7.7 [−8.5, −6.8] after five changes, −7.5 / −15.7 / +0.2 by seed), but it keeps the other facts better.
 - **With the text in view the task is easy.** The same GPT-2 without slots has both facts right in 96% after five changes to different facts and in 93% after five changes to one (seed 17).
 
+### The same task with more repeated changes in training
+
+In the first training repeated changes were rare: 19% of the documents changed one fact again and again, and 2% of the questions asked for such a fact. So it was open whether R cannot replace a value or had too few examples.
+C and R were therefore trained once more, now with 50% and 12.5%. The records, new values, order, start weights and test documents are the same ([report](series_again/test/report.md)).
+
+| % right on the test set | C, first training | C, more repeats | R, first training | R, more repeats | R − C, first training | R − C, more repeats |
+|---|---|---|---|---|---|---|
+| Five changes to one fact: its last value | 62.0 | 91.8 | 27.6 | 79.2 | −34.4 | **−12.6** [−13.3, −11.9] |
+| … and an unchanged fact, both right | 30.9 | 42.7 | 18.4 | 47.3 | −12.5 | **+4.6** [3.6, 5.4] |
+| Three changes to one fact, both right | 31.2 | 41.9 | 23.6 | 44.1 | −7.7 | **+2.3** [1.3, 3.1] |
+| Two changes to one fact, both right | 32.8 | 39.5 | 30.2 | 45.7 | −2.7 | **+6.2** [5.3, 7.1] |
+| One change, both right | 35.9 | 34.0 | 50.9 | 46.6 | +15.0 | **+12.6** [11.7, 13.4] |
+| Five changes to different facts, both right | 21.3 | 21.8 | 37.1 | 33.0 | +15.9 | **+11.2** [10.4, 11.9] |
+
+![Both facts, untouched fact and changed fact by the number of changes, facts by the time of their change, last value of a fact that keeps changing. Dashed: the first training](series_again/test/figure.png)
+
+- **R learns most of it.** After five changes to one fact it gives the last value in 79% instead of 28%. C improves too, from 62 to 92%. So R stays behind on this value, by 12.6 points [−13.3, −11.9]
+  instead of 34.4. But it keeps the unchanged fact better, in 60 against 46% of the cases. On both facts together R − C goes from −12.5 to +4.6 points (+3.4 / +6.8 / +3.5 by seed).
+- **Its lead elsewhere stays, but it is smaller.** With five changes to different facts R − C is +11.2 points [10.4, 11.9], before +15.9. With one change it is +12.6 [11.7, 13.4], before +15.0.
+  The training has fewer examples of these kinds now, and both rules pay for that: with one change C has −1.9 and R −4.3 points.
+- **Both rules now favour what is new.** With five changes to different facts the one that changed last is right in 91% with C and 90% with R, before 75 and 72%. The one that changed first is right in only 29 and 39%, before 45 and 57%.
+- **R is still weak if the last change is followed by quiet steps.** Five changes fill all five transitions, so the last one always comes right before the end. With two or three changes it can come earlier. Then the value has to survive the rest of the way, and R loses more of it than C.
+  If the last of three changes comes at transition 3, R is behind on both facts together as well, by 6.8 points [−9.5, −4.0]:
+
+| Last value right, % | Last change at transition 2 | 3 | 4 | 5 |
+|---|---|---|---|---|
+| Two changes, C | 56 → 55 | 54 → 63 | 53 → 73 | 66 → 88 |
+| R | 37 → 38 | 37 → 50 | 39 → 64 | 46 → 84 |
+| R − C, more repeats | −16.9 [−19.8, −13.9] | −13.2 [−15.3, −11.1] | −9.8 [−11.4, −8.1] | −4.6 [−5.6, −3.5] |
+| Three changes, C | – | 50 → 65 | 52 → 77 | 65 → 91 |
+| R | – | 28 → 38 | 30 → 51 | 36 → 82 |
+| R − C, more repeats | – | −27.2 [−30.1, −24.1] | −26.5 [−28.2, −24.9] | −8.9 [−9.8, −8.0] |
+| Five changes, C | – | – | – | 62 → 92 |
+| R | – | – | – | 28 → 79 |
+| R − C, more repeats | – | – | – | −12.6 [−13.3, −11.9] |
+
+Each cell: first training → more repeats.
+
+**Reading.** Predictions 10 to 13 hold (section 6). By the reading fixed before the runs this means: R can learn to replace a value, and the first training was short of examples. Later tests qualify it. R learned to write the last change louder, not to remove the
+old value (section 3), and it learned this mainly for the last step (table above). The test for removal was planned before any score of these runs was read, the other two when
+the validation scores of two seeds were known, and all of them before the test set was opened. They had no predictions.
+
 ### The gain depends on what the reader can still see
 
 | The reader gets | Size | Task | C | R | R − C, points | Seeds |
@@ -164,8 +210,22 @@ Rows 1 to 5 use one question per document, so row 1 differs slightly from the ta
   old value comes back (rows 10 and 11). C cannot wait: each of its updates is the next memory.
 - **R's updates stay local even if every step brings a change.** If the first of five updates is replaced by an average, only its own fact is lost. The other changed facts are then right in 75% and the untouched one in 55%, against
   63 and 56% before. If it is the last one, the numbers are 64 and 60%. In C the last update is the memory: without it 0.5 and 0.5% are left.
-- **This is also the likely reason why R replaces badly.** A sum keeps every update that was ever added, and it does not record which one came last. To get rid of an old value R would have to subtract it. C writes everything anew and can leave it out. This
-  explanation fits the answers after repeated changes, but it was not tested on its own.
+- **This is also why R replaces badly.** A sum keeps every update that was ever added, unless a later one subtracts it. R's updates do not do that. The test: take the last update from a twin document in which the fact had another value right before its last change.
+  An update that removes the old value would now remove a wrong one, and the real one would come back. It does not come back, after either training. In C an old value is gone unless it is written again, because the memory is only the last update.
+- **So in R the loudest update wins.** After the first training the five updates are about equally loud, and the answers spread over all five values. After the second one the last update is louder than the others, and this explains most of what R has gained. The R of the first
+  training gives the last value in 70% instead of 28% if only its last update is made 1.45 times as loud. The R of the second falls from 79 to 33% if its last update is turned down by the same factor:
+
+| R after five changes to one fact, % of all answers | First training | More repeats |
+|---|---|---|
+| Last value, as trained | 27.6 | 79.2 |
+| … with the last update from a twin document whose previous value differs | 28.4 | 79.3 |
+| Last value / untouched fact, as trained | 27.6 / 63.5 | 79.2 / 60.2 |
+| … with the last update 1.45 times as loud | 69.7 / 60.1 | 99.0 / 56.1 |
+| … with the last update 0.69 times as loud | 7.3 / 64.2 | 33.3 / 62.1 |
+| Value of the third change, as trained | 12.9 | 4.2 |
+| … with the third update twice as loud | 81.8 | 62.9 |
+| Size of updates 1 to 5 (the part special to the document) | 8.3 / 7.0 / 7.2 / 7.8 / 9.3 | 9.0 / 7.3 / 7.9 / 8.4 / 13.9 |
+
 - **What is stored moves less in R** (row 12). In C half of the likeness is gone after six slots.
 - **R is also easier to train.** In a warm-up of its own, with 1, 2, 4 and 6 slots from the start, C never learns to store two records with two possible keys: not in 6,000 updates at seed 17 and not in 2,000
   at seeds 29 and 43. R does so after 450 to 600 updates and reaches the full pool of 4,096 keys after 750 to 850.
@@ -188,16 +248,18 @@ Rows 1 to 5 use one question per document, so row 1 differs slightly from the ta
 ## 5. What speaks against this account
 
 - **R does not make the slots useful.** One slot, or Identity, is better than R at six slots in delayed recall (79.9 against 73.1%) and on SQuAD (22.7 against 19.0%). R limits a damage that the extra slots cause.
-- **R fails where a memory has to forget.** If one fact changes two, three or five times, R − C is −2.7, −7.7 and −12.5 points, with one seed on the other side after two changes. A task that keeps one changing quantity, such as a running total, is of this kind.
+- **R has no way to forget, and training makes up for that only in part.** If one fact changes two, three or five times, R − C is −2.7, −7.7 and −12.5 points, with one seed on the other side after two changes.
+  With many such cases in training it is +6.2, +2.3 and +4.6, but the last value alone is still right less often than in C. A task that keeps one changing quantity, such as a running total, is of this kind.
 - **Only the tasks with changes need a transition at all.** The case for R as more than a copy rests on them. Their facts are random words, and every change is announced.
-- **Each rule could learn what the other does.** Nothing in C's form forbids a transition that keeps everything, and nothing in R's form forbids an update that subtracts an old value. The comparisons show what the two rules learn within this budget, not what they
-  can do at best.
+- **Each rule could learn what the other does.** Nothing in C's form forbids a transition that keeps everything, and nothing in R's form forbids an update that subtracts an old value. The comparisons show what the two rules learn from this training, not what they
+  can do at best. How much the training matters shows in the task with several changes.
 - **One concern from study 01 did not come true.** There R's growing state weakened its later updates. It grows in delayed recall as well, from 21 to 136 over six slots. But in the edit task R has learned to keep it in check
   (30 to 35), and a late change is no harder for it than an early one.
 
 ## 6. The predictions
 
-Numbers 1 to 4 were written down before the first run of the study, 5 to 9 before the first run with several changes ([DESIGN.md](DESIGN.md)). A prediction counts as supported if the interval excludes zero and every seed has the same sign.
+Numbers 1 to 4 were written down before the first run of the study, 5 to 9 before the first run with several changes, 10 to 13 before the first run with more repeats in training ([DESIGN.md](DESIGN.md)).
+A prediction counts as supported if the interval excludes zero and every seed has the same sign. For 11 the interval has to lie between −17.2 and 0, and for 12 it must not lie below zero.
 
 | # | Prediction | Result | Verdict |
 |---|---|---|---|
@@ -211,6 +273,10 @@ Numbers 1 to 4 were written down before the first run of the study, 5 to 9 befor
 | 7 | With five changes the lead is largest for facts that never changed or changed early, and close to zero for the last change | Never +19.7, first +12.7, last −3.0 [−3.8, −2.2] | Supported. For the last change the seeds differ |
 | 8 | If one fact changes again and again, R gives an earlier value more often | +31.4 [30.5, 32.3] after five changes | Supported. Here it outweighs R's lead on the untouched fact: both facts right −12.5 [−13.3, −11.7] |
 | 9 | StepDecay lies between C and R | Five changes to different facts: +5.0 against C, −10.9 against R. To one fact: −0.5 and +12.0 | Supported. With two changes to one fact it is better than both |
+| 10 | With more repeats in training R gives the last of five values more often | +51.6 [50.8, 52.3] | Supported |
+| 11 | On this value it stays behind C, by less than half of the old gap | −12.6 [−13.3, −11.9], before −34.4 | Supported |
+| 12 | On both facts together it is no longer behind C | +4.6 [3.6, 5.4], before −12.5 | Supported. It is even ahead, because it keeps the unchanged fact better |
+| 13 | With five changes to different facts it stays ahead of C | +11.2 [10.4, 11.9] | Supported, but the lead is smaller than after the first training (+15.9) |
 
 ## 7. Judgement
 
@@ -219,8 +285,9 @@ Numbers 1 to 4 were written down before the first run of the study, 5 to 9 befor
 | One vector | R loses less than C over six slots | Established for this setting | Four tasks, three seeds each, the same sign everywhere, and none of the controls removes it |
 | One vector | R can take in a change as well as C | Established if the fact has not changed before | With one change R − C is +1.1 points [0.7, 1.5] on the changed fact. With five changes it is +6.5 [5.7, 7.4], but −3.0 for the last of them |
 | One vector | R can keep old facts and write new ones at every step | Established for this setting | +15.9 points [15.1, 16.6] with a change at every step, as much as with one |
-| One vector | R can replace the same fact several times | Refuted for this training | Last value after five changes: −34.4 points [−35.3, −33.5] |
-| One vector | StepDecay keeps a part of R's gain without its weakness | Well supported in this task | +5.0 points [4.2, 5.7] against C with five different changes, −0.5 [−1.3, 0.3] with five changes to one fact |
+| One vector | R can replace the same fact several times | Only in part, and only if trained for it | Last value after five changes: −34.4 points [−35.3, −33.5] against C with few such cases in training, −12.6 [−13.3, −11.9] with many |
+| One vector | R removes the value that it replaces | Not supported | The old value does not come back with an update that would remove another one (section 3) |
+| One vector | StepDecay keeps a part of R's gain without its weakness | Well supported if repeated changes are rare in training, otherwise unknown | +5.0 points [4.2, 5.7] against C with five different changes, −0.5 [−1.3, 0.3] with five changes to one fact |
 | One vector | The carry is the reason | Well supported | The rule alone moves finished models most of the way in delayed recall and on SQuAD, though not where facts change (section 3) |
 | One vector | More slots improve the memory | Not supported | One slot is best for every rule |
 | Keys and values of six slots | R is better than C | Not supported | R − C is −1.3 points [−1.6, −1.0] in delayed recall |
@@ -231,18 +298,19 @@ Numbers 1 to 4 were written down before the first run of the study, 5 to 9 befor
 **What the data support:** "If a document is reduced to one vector and the question comes later, carrying the raw state across six latent slots preserves more of it than Coconut's own feedback: +15.0 points [14.7, 15.3] in
 delayed recall, +19.2 [18.3, 20.0] when one fact changes on the way, +15.9 [15.1, 16.6] when five different facts change, +6.1 [5.4, 6.9] on Short SQuAD (GPT-2 small, three seeds)."
 
-**What belongs next to it:** "If the same fact changes five times, Residual Coconut gives its last value less often than Coconut: −34.4 points [−35.3, −33.5]."
+**What belongs next to it:** "If the same fact changes five times, Residual Coconut gives its last value less often than Coconut: −34.4 points [−35.3, −33.5] if such cases are rare in training, and −12.6 [−13.3, −11.9] if they are common."
 
 **What they do not support:** that Residual Coconut is a better Coconut, that latent slots help a model remember, or that R would win against a memory with more room.
 
 ## 8. What is open
 
-**The main limitation: it is not known whether R cannot replace, or only did not learn it.** Repeated changes were rare in training: 19% of the documents had them, and only 2% of the questions asked
-for a fact that had changed more than once. C learned to replace from the same documents.
+**The main limitation: with several changes the memory was always read after the sixth slot.** So R can learn that the last step counts most, and that is where it improved most. Whether it could learn to replace a value at any step, for example if the number of
+slots varied in training, is not known. Nor is it known whether still more examples would close the gap in the last value.
 
-**The next experiment: teach R to forget, in two ways.** First the same task with repeated changes in half of the training documents, C and R at three seeds. If R then gives the last value about as often as C and keeps its lead on
-different facts, the rule is fine and only the training was short of examples. If not, the rule needs a way to remove something: a learned gate on the carried state, between R, which keeps everything, and C, which keeps nothing.
-StepDecay is such a compromise, but a fixed one that treats every fact alike. The code of study 01 already has a rule with learned gates, AGCLR, after the closest published method.
+**The next experiment: a rule that can let go of one fact.** A rule that treats all facts alike has to trade the new against the old. StepDecay shows it: after five changes to one fact it gives the last value in 54% where R has 28%, but keeps the untouched
+fact in 53 instead of 64% (first training). A learned gate could fade only what an event replaces: `s_{t+1} = z_t + g_t (s_t − x_t − p_t)`, with g between 0 (C) and 1 (R) for each number of the vector, computed from the state and the event. It should keep the
+untouched fact like R and give the last value like C, also if quiet steps follow. StepDecay belongs next to it with the same training, because a gate is only worth its extra weights if it beats the fixed rule. The code of study 01 already has a rule with
+learned gates, AGCLR, after the closest published method.
 
 ## 9. Runs, costs and files
 
@@ -267,24 +335,25 @@ StepDecay is such a compromise, but a fixed one that treats every fact alike. Th
 |  | `full` | C, R | 17 | 2 |
 | Several changes | `state` | C, R, StepDecay | 17, 29, 43 | 9 |
 |  | `full` | Direct | 17 | 1 |
+| … with more repeated changes in training | `state` | C, R | 17, 29, 43 | 6 |
 | Short SQuAD | `state` | C, R, StepDecay, Identity | 17, 29, 43 | 12 |
 |  | `full` | Direct, Question only | 17, 29, 43 | 6 |
 |  | `full` | C, R | 17 | 2 |
 | … with two distractor sentences | `state` | C, R | 17 | 2 |
 |  | `full` | Direct | 17 | 1 |
-| **All** |  |  |  | **104** |
+| **All** |  |  |  | **110** |
 
 Not counted: the three shared warm-ups, the two separate ones of seed 17 and their four shortened repeats.
 
 - **Code and commands.** The branch `experiment/restricted-recall` starts from `81b95fe`, a descendant of the brief's `965f453`. All commands are in the
-  [README](../../README.md#study-2-restricted-recall). The runs were started from several commits, between which the training code changed only in its memory use and by the added task, not in what a run learns.
-- **Data.** Training: 100,000 documents for each synthetic task, 70,178 SQuAD questions. Test: 12,000 documents for delayed recall, 6,000 each for the edits and for several changes, 10,561 SQuAD questions from 48 articles and
+  [README](../../README.md#study-2-restricted-recall). The runs were started from several commits, between which the training code changed only in its memory use and by the added task and its second training file, not in what a run learns.
+- **Data.** Training: 100,000 documents for each synthetic task, 70,178 SQuAD questions. For the second training on several changes, 31,266 of its 100,000 documents were switched from changes to different facts to changes of one fact. Test: 12,000 documents for delayed recall, 6,000 each for the edits and for several changes, 10,561 SQuAD questions from 48 articles and
   3,256 question pairs from 44 others. No test document and no test article occurs in training.
 - **Model.** 124.4 million trained weights, the same for every rule. Gist and RMT have 4,608 and 3,840 more for their write positions.
 - **GPUs.** Delayed recall, and the tasks with changes at seeds 17 and 29, ran on an RTX 4090 in BF16. SQuAD, and the tasks with changes at seed 43, ran on a Tesla V100S in FP32. Two arms that are compared were always trained on the same GPU.
 - **Interrupted runs.** 22 starts ended early because too many runs shared the memory of one GPU. All were started again from the beginning, and the training log of every finished run goes from the
   first to the last update without a gap or a repeat. The warm-up of seed 29 was started twice by mistake. The second copy was stopped, but it had overwritten the log of updates 500 to 900. The weights come from the first copy, which ran through.
-- **Checks.** The 149 tests pass. Three separate scripts, not kept in the repository, recounted 7,184 values of the validation and test tables from the saved answers and found no difference.
+- **Checks.** The 159 tests pass. Three separate scripts, not kept in the repository, recounted 11,436 values of the validation and test tables from the saved answers and found no difference.
   `scripts/check_recall.py` writes and reads the one-vector memory a second time without the main model code. It gives the same test answers in 100% of the cases in FP32 and in 98.6 to 99.7% in BF16, where rounding differs.
 
 | Task | Access, arm | Memory, numbers / KB | Passes to write | Write, ms | Read, ms | Per question, if four share a memory, ms | Training, h | Peak, GB |
@@ -302,7 +371,7 @@ Not counted: the three shared warm-ups, the two separate ones of seed 17 and the
 |  | `full`, C | 681,984 / 2,728 | 7 | 50.7 | 8.5 | 2.2 | 1.0 | 13.1 |
 
 Time is the median over single documents at six slots, on a GPU without other work. *Memory* is what the reader gets. Keys and values are stored in BF16 on the RTX 4090 and in FP32 on the V100S, single vectors in FP32.
-R, StepDecay and First cost the same as C, because the rule is one addition. In training every forward pass has one backward pass. The runs add up to 47 hours on the RTX 4090 and 30 hours on the V100S, with 2 to 5 of them side by side.
+R, StepDecay and First cost the same as C, because the rule is one addition. In training every forward pass has one backward pass. The runs add up to 49 hours on the RTX 4090 and 32 hours on the V100S, with 2 to 5 of them side by side.
 
 **Not done.**
 
