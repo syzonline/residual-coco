@@ -496,7 +496,7 @@ VERSIONS = ("last value", "1 before it", "2 before it", "3 before it", "4 before
 
 
 def series_tables(study):
-    out = {"trainings": training_rows(study)} if study.before else {}
+    out = {"trainings": training_rows(study), "removal": removal_rows(study)} if study.before else {}
     out |= {k: [] for k in ("changes", "contrasts", "by_time", "time_contrasts", "again", "again_contrasts", "again_values", "wrong_answers", "other_rules", "one_update", "by_load")}
     mean, times = lambda x: float(study.main.mean(x.astype(float)).mean() * 100), range(1 + TRANSITIONS)
     for access, arm in study.cells:
@@ -566,6 +566,24 @@ def training_rows(study):
                 out[label].append({"arm": label, "changes": n, "they hit": "one fact" if same else "different facts", "rate": k, "first training": mean(scores(then)),
                                    "this training": mean(scores(now))} | renamed(difference(study.main, scores(now), scores(then))))
     return [r for rows in out.values() for r in rows]
+
+
+def removal_rows(study):
+    """From recall.removal, for every arm of both trainings: does the value before the last one come back if the update knows a wrong one?"""
+    out = []
+    for training, s in (("first", study.before), ("this one", study)):
+        for access, arm in s.cells:
+            paths = [folder(s.cfg, access, arm, seed) / "eval" / f"removal_{s.split}.npz" for seed in s.cfg["seeds"]]
+            found = [dict(np.load(p)) for p in paths if p.exists()]
+            for w, n in enumerate((1, TRANSITIONS)) if found else ():
+                pred, before = np.stack([f["pred"][:, w] for f in found], 1), found[0]["previous"][:, w]
+                rate = {(k, u): (pred[..., u] == gold[:, None]).astype(float) for k, gold in (("last", found[0]["last"]), ("before", before)) for u in (0, 1)}
+                back = renamed(difference(study.main, rate["before", 1], rate["before", 0]))
+                out.append({"training": training, "arm": SHORT[arm], "seeds": len(found), "changes of the fact": n}
+                           | {f"{'own update' if u == 0 else 'update of the twin'}: {k}": cell(summary(study.main, rate[key, u]))
+                              for u in (0, 1) for k, key in (("last value", "last"), ("the one before it", "before"))}
+                           | {"the one before it comes back, points": back["points"], "95% CI": back["95% CI"], "per seed": back["per seed"]})
+    return out
 
 
 def wrong_answers(study, pred, n):
@@ -961,6 +979,9 @@ NOTES = {  # table: (heading, how to read it)
     "trainings": ("This training against the first one", "The same arms, seeds and documents after the training of [`series`](../../series/{split}/report.md), where 19% of the documents changed one "
                   "fact again and again and 2% of the questions asked for such a fact. Here it is 50% and 12.5%. Points: this training minus the first one. In the rows `R − C` they "
                   "show how far the difference between the arms has moved."),
+    "removal": ("Does an update remove the value that it replaces?", "A test-time intervention from `recall.removal`, for the arms of both trainings. The last event changes the asked fact, "
+                "for the first time or after four other changes of it. The update of this transition then comes from a twin document in which the fact had another value right before. "
+                "An update that removes the old value now removes a wrong one, and the real one comes back. If the update only adds the new value, nothing changes."),
     "wrong_answers": ("What the wrong answers are", "Percent of all answers."),
     "one_update": ("One update that knows nothing about the document", "A test-time intervention with five changes. The update of one transition is replaced by its mean over the documents of the "
                    "batch. If an update writes only its own change, only that fact is lost and its old value comes back."),

@@ -14,6 +14,7 @@
 #   GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh confirm       # the core arms at every seed, then the test set
 #   GPUS=0 SEEDS="17" bash scripts/run_recall.sh test                # every finished run of STUDIES on the test set
 #   GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh parts         # delayed recall: what a slot passes on and what it adds
+#   GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh removal       # several changes: does an update remove the value that it replaces?
 #   SEEDS="17" bash scripts/run_recall.sh costs                      # time and memory of single documents, on a GPU that does nothing else
 #   bash scripts/run_recall.sh report                                # tables and figures from saved predictions, no training
 # Four runs fit side by side on one card: GPUS=0,0,0,0. STUDIES="static edits" limits confirm, test and costs to some studies,
@@ -76,6 +77,10 @@ case ${1:-} in
   test) for seed in $SEEDS; do for study in $STUDIES; do cells "$study" arms | score "$study" "$seed" test; done; done | python scripts/pool.py ;;
   costs) for seed in $SEEDS; do for study in $STUDIES; do cells "$study" arms | score "$study" "$seed" cost; done; done | bash -e ;;
   parts) for split in val test; do echo "python -m recall.parts --split $split --seeds $SEEDS"; done | python scripts/pool.py ;;
+  removal)
+    for seed in $SEEDS; do for study in series series_again; do cells $study arms | while read -r access arm; do
+      [ -e "${RC_WORKSPACE:-workspace}/runs/recall/$study/$access/$arm/seed$seed/best.pt" ] && [ "$access" = state ] || continue
+      for split in val test; do echo "python -m recall.removal --config configs/recall_$study.yaml --arm $arm --seed $seed --split $split"; done; done; done; done | python scripts/pool.py ;;
   report) python -m recall.analyze && python -m recall.analyze --split test --overview ;;
-  *) sed -n '2,20p' "$0"; exit 1 ;;
+  *) sed -n '2,21p' "$0"; exit 1 ;;
 esac

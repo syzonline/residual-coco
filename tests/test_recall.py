@@ -6,6 +6,7 @@ import json
 import sys
 from collections import Counter
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -14,10 +15,10 @@ from torch.testing import assert_close
 from transformers import GPT2Config, GPT2LMHeadModel
 
 from backbone import GPT2Backbone
-from recall import analyze, data, evaluate, parts, runs, text, train, warmup
+from recall import analyze, data, evaluate, parts, removal, runs, text, train, warmup
 from recall.data import CHANGES, Episode, Query, collate, edit_episode, series_episode, static_episode
 from recall.model import ACCESS, CARRY_ARMS, Method, RecallModel, map_cache
-from rollout import LatentReasoner
+from rollout import RULES, LatentReasoner
 from test_checks import BOT, EOT, LATENT, PAD, gpt2  # noqa: F401, a fixture
 
 MARKERS = (BOT, EOT, LATENT)
@@ -552,6 +553,43 @@ def test_series_runs(small, access, arm):
         assert got["shared_3.pred"].shape == (7, 1, 6) and got["motion"].shape == got["motion_one"].shape == (7, 6, 6)
         assert not np.allclose(got["run_as_coconut.nll"], got["several.nll"])
     assert cost_of(run, path, access, arm)["write_passes"] == (1 + 5)
+
+
+def test_twins_differ_in_the_previous_value_only():
+    row = SERIES | {"values": list(SERIES["values"]), "new": list(SERIES["new"])}
+    made = removal.twins(POOLS, row, 40)  # all changes hit record 3 with the key 13, whose value is 29 in the document and 35 right before the last one
+    (one, one_twin, first), (five, five_twin, fourth) = (made[w] for w in removal.WORLDS)
+    assert (first, fourth) == (29, 35) and row == SERIES and set(one.events) == {5} and set(five.events) == {1, 2, 3, 4, 5}
+    assert [(a, b) for a, b in zip(one.document, one_twin.document) if a != b] == [(29, 40)] and one.events == one_twin.events == {5: [6, 13, 2, 36, 3]}
+    assert five.document == five_twin.document == one.document and {t for t in five.events if five.events[t] != five_twin.events[t]} == {4}
+    assert five.events[4] == [6, 13, 2, 35, 3] and five_twin.events[4] == [6, 13, 2, 40, 3] and five.events[5] == one.events[5]
+    assert all([(q.tokens, q.answer) for q in e.queries] == [([13, 2], [36])] for e in (one, one_twin, five, five_twin))
+
+
+def test_the_update_of_a_twin_removes_only_what_it_knows():
+    """States with one number per value. Value 1 is replaced by value 2, and the twin had value 3 instead of 1."""
+    real, twin, new = (torch.eye(4)[i][None] for i in (1, 3, 2))
+    for removes, expected in ((True, [0, 1, 1, -1]), (False, [0, 1, 1, 0])):
+        step = lambda s, t, rule, event, removes=removes: (s + event - removes * s, None)
+        model, rule = SimpleNamespace(strict_step=step), RULES["residual"]
+        assert removal.next_state(model, rule, real, real, 5, new)[0].tolist() == ([0, 0, 1, 0] if removes else [0, 1, 1, 0])
+        assert removal.next_state(model, rule, real, twin, 5, new)[0].tolist() == expected  # value 1 is back, or it was there all the time
+
+
+@pytest.mark.parametrize("arm", ["coconut", "residual", "residual_step_decay"])
+def test_removal_starts_from_the_saved_answers(small, arm):
+    run, config = small
+    path = config("series", "series", "[6]", "[]", "[6]")
+    path.write_text(path.read_text().replace("state: [residual]", f"state: [{arm}]"))
+    run(train, path, "state", arm)
+    run(evaluate, path, "state", arm, "--split", "val")
+    out = runs.folder(runs.load(path), "state", arm, 17) / "eval"
+    run(removal, path, None, None, "--arm", arm, "--split", "val")
+    found, saved, rows = np.load(out / "removal_val.npz"), np.load(out / "val.npz"), data.load_rows("series", "val")
+    assert np.array_equal(found["pred"][:, 1, 0], saved["again.pred"][:, 2, 5]) and found["pred"].shape == (7, 2, 2) and (found["pred"] >= 0).all()
+    assert found["last"].tolist() == [r["new"][4] for r in rows]
+    assert found["previous"].tolist() == [[r["values"][r["changed"][4]], r["new"][3]] for r in rows]
+    assert not any(t in r["values"] + r["new"] for t, r in zip(found["twin"], rows))
 
 
 def test_series_again_trains_on_its_own_file(small, monkeypatch):

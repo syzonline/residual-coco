@@ -253,8 +253,19 @@ def test_two_trainings_are_compared_on_the_same_documents(small, reports, tmp_pa
                 arrays["again.pred"][:, 2] = old
                 arrays["again.pred"][:, 2, 5] = np.where(np.arange(7) < right[name, arm], new, old[:, 5])
 
-            rewrite(runs.folder(runs.load(path), "state", arm, 17), known)
-    found = {(r["arm"], r["rate"]): r for r in reports("series_again")("trainings") if (r["changes"], r["they hit"]) == ("5", "one fact")}
+            folder = runs.folder(runs.load(path), "state", arm, 17)
+            rewrite(folder, known)
+            before = np.stack([old[:, 5], np.array([r["new"][3] for r in rows])], 1)
+            pred = np.stack([np.stack([new, new], 1)] * 2, 2)  # (documents, worlds, own update or that of the twin)
+            if (name, arm) == ("series_again", "residual"):  # after five changes the value before the last one comes back in three documents
+                pred[:3, 1, 1] = before[:3, 1]
+            np.savez_compressed(folder / "eval" / "removal_val.npz", pred=pred, last=new, previous=before, twin=0 * new)
+    read = reports("series_again")
+    removed = {(r["training"], r["arm"], r["changes of the fact"]): r for r in read("removal")}
+    assert set(removed) == {(t, a, n) for t in ("first", "this one") for a in ("C", "R") for n in ("1", "5")}
+    assert {k: round(float(r["the one before it comes back, points"]) * 7 / 100, 3) for k, r in removed.items() if float(r["the one before it comes back, points"])} == {("this one", "R", "5"): 3}
+    assert removed["this one", "R", "5"]["own update: last value"].startswith("100.0") and removed["this one", "R", "5"]["update of the twin: last value"].startswith("57.1")
+    found = {(r["arm"], r["rate"]): r for r in read("trainings") if (r["changes"], r["they hit"]) == ("5", "one fact")}
     sevenths = lambda r: [round(float(r[k]) * 7 / 100, 3) for k in ("first training", "this training", "points")]
     assert [sevenths(found[arm, rate]) for rate in ("last value", "both right") for arm in ("C", "R", "R − C")] == [[4, 5, 1], [2, 6, 4], [-2, 1, 3]] * 2
     assert [sevenths(found[arm, "kept"]) for arm in ("C", "R", "R − C")] == [[7, 7, 0], [7, 7, 0], [0, 0, 0]]

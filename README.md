@@ -59,6 +59,7 @@ GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh confirm           # the core 
 GPUS=0 SEEDS="17 29 43" STUDIES="series series_again" bash scripts/run_recall.sh confirm   # the same for several changes in a row
 GPUS=0 SEEDS="17" STUDIES="static_k2 static_k6 static_long static_own" bash scripts/run_recall.sh test   # other finished runs on the test set
 GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh parts             # delayed recall: what a slot passes on and what it adds
+GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh removal           # several changes: does an update remove the value that it replaces?
 SEEDS="17" bash scripts/run_recall.sh costs                          # time and memory of single documents, on an idle GPU
 bash scripts/run_recall.sh report                                    # tables and figures from saved predictions, no GPU
 python scripts/check_recall.py --study static --split test --seed 17 # recompute saved answers with a second implementation
