@@ -610,11 +610,12 @@ def strength_rows(study):
         found = [dict(np.load(p)) for p in paths if p.exists()]
         values = np.concatenate([study.new[:, 1:], study.old[:, -1:]], 1)  # of the five changes in their order, then the one in the document
         for k, name in enumerate(SCALED) if found else ():
-            told = np.stack([f["scaled"][:, k] for f in found], 1)[..., None] == values[:, None]
+            told = np.stack([f["scaled"][:, k, 0] for f in found], 1)[..., None] == values[:, None]
+            kept = np.stack([f["scaled"][:, k, 1] for f in found], 1) == study.old[:, :1]
             share = lambda x: float(study.main.mean(x.astype(float)).mean() * 100)
             sizes = np.mean([study.main.mean(f["sizes"]) for f in found], 0)
             out.append({"training": training, "arm": SHORT[R], "seeds": len(found), "sum of the updates": name} | {f"value of change {t + 1}": share(told[..., t]) for t in turns}
-                       | {"value in the document": share(told[..., -1]), "none of these": share(~told.any(-1)),
+                       | {"value in the document": share(told[..., -1]), "none of these": share(~told.any(-1)), "untouched fact right": share(kept),
                           "size of updates 1 to 5, document part": " / ".join(f"{v:.1f}" for v in sizes) if k == 0 else None})
     return out
 
@@ -1014,8 +1015,9 @@ NOTES = {  # table: (heading, how to read it)
                   "show how far the difference between the arms has moved."),
     "late": ("One fact changed again and again, by the transition of the last change", "The last value, and with it the untouched fact, for the arms of both trainings. With five changes the "
              "last one always comes at transition 5. With two or three it can come earlier, and then quiet transitions follow."),
-    "strength": ("Does the strongest update win?", "A test-time intervention from `recall.removal`. In R the final state is the first one plus all updates. After five changes to one fact, single updates "
-                 "are scaled in this sum. Percent of all answers. The size is the root mean square of what an update has special to the document."),
+    "strength": ("Does the loudest update win?", "A test-time intervention from `recall.removal`. In R the final state is the first one plus all updates. After five changes to one fact, single updates "
+                 "are scaled in this sum. Percent of all answers about the changed fact, and beside them the untouched one. The size is the root mean square of what an update has special to the document. "
+                 "1.45 is the ratio of the last sizes after the two trainings, measured on validation documents at seeds 17 and 29, and 0.69 its inverse."),
     "removal": ("Does an update remove the value that it replaces?", "A test-time intervention from `recall.removal`, for the arms of both trainings. The last event changes the asked fact, "
                 "for the first time or after four other changes of it. The update of this transition then comes from a twin document in which the fact had another value right before. "
                 "An update that removes the old value now removes a wrong one, and the real one comes back. If the update only adds the new value, nothing changes."),

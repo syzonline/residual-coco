@@ -260,14 +260,17 @@ def test_two_trainings_are_compared_on_the_same_documents(small, reports, tmp_pa
             if (name, arm) == ("series_again", "residual"):  # after five changes the value before the last one comes back in three documents
                 pred[:3, 1, 1] = before[:3, 1]
             third = np.array([r["new"][2] for r in rows])
-            more = {"scaled": np.stack([new, third, new, np.where(np.arange(7) < 2, old[:, 5], 0)], 1), "sizes": np.tile([1.0, 2, 3, 4, 5], (7, 1))} if arm == "residual" else {}
+            changed = np.stack([new, new, np.where(np.arange(7) < 2, old[:, 5], 0), third], 1)
+            untouched = np.where(np.arange(7)[:, None] < np.array([4, 3, 5, 7]), old[:, :1], 0)
+            more = {"scaled": np.stack([changed, untouched], 2), "sizes": np.tile([1.0, 2, 3, 4, 5], (7, 1))} if arm == "residual" else {}
             np.savez_compressed(folder / "eval" / "removal_val.npz", pred=pred, last=new, previous=before, twin=0 * new, **more)
     read = reports("series_again")
     strength = {(r["training"], r["sum of the updates"]): r for r in read("strength")}
     assert len(strength) == 2 * 4 and strength["first", "as trained"]["size of updates 1 to 5, document part"] == "1.0 / 2.0 / 3.0 / 4.0 / 5.0"
     shares = lambda name: [round(float(strength["this one", name][k]) * 7 / 100, 3) for k in (*(f"value of change {t}" for t in range(1, 6)), "value in the document", "none of these")]
-    assert shares("as trained") == shares("last update doubled") == [0, 0, 0, 0, 7, 0, 0]
-    assert shares("third update doubled") == [0, 0, 7, 0, 0, 0, 0] and shares("last update halved") == [0, 0, 0, 0, 0, 2, 5]
+    assert shares("as trained") == shares("last update × 1.45") == [0, 0, 0, 0, 7, 0, 0]
+    assert shares("third update × 2") == [0, 0, 7, 0, 0, 0, 0] and shares("last update × 0.69") == [0, 0, 0, 0, 0, 2, 5]
+    assert [round(float(strength["this one", name]["untouched fact right"]) * 7 / 100, 3) for name in ("as trained", "last update × 1.45", "last update × 0.69", "third update × 2")] == [4, 3, 5, 7]
     late, saved = read("late"), {arm: np.load(runs.folder(runs.load(path), "state", arm, 17) / "eval" / "val.npz")["again.pred"] for arm in ("coconut", "residual")}
     for w, n in enumerate((2, 3, 5)):
         for t in range(1, 6):

@@ -7,7 +7,9 @@ that differs in one token: the value that the asked fact had right before its la
 one, and the real one comes back. If the update only adds the new value, the answers stay the same. The last event is the only one, or it follows
 four other changes of the same fact.
 
-Does the strongest update win? In R the final state is s_1 plus all updates. After five changes to one fact, single updates are scaled in this sum.
+Does the loudest update win? In R the final state is s_1 plus all updates. After five changes to one fact, single updates are scaled in this sum.
+In R trained with more repeated changes the last update is 1.45 times as large as in R trained with few (validation documents, seeds 17 and 29).
+So this factor and its inverse show how much of the difference between the two comes from the size of this one update.
 
 Saves the answers in runs/.../eval/removal_<split>.npz. recall.analyze shows them in the report of recall_series_again.
 """
@@ -25,7 +27,7 @@ from recall.runs import folder, load, load_trained
 from rollout import step_alpha
 
 WORLDS = ("one change", "five changes")
-SCALED = {"as trained": (1, 1, 1, 1, 1), "third update doubled": (1, 1, 2, 1, 1), "last update doubled": (1, 1, 1, 1, 2), "last update halved": (1, 1, 1, 1, 0.5)}
+SCALED = {"as trained": (1, 1, 1, 1, 1), "last update × 1.45": (1, 1, 1, 1, 1.45), "last update × 0.69": (1, 1, 1, 1, 0.69), "third update × 2": (1, 1, 2, 1, 1)}
 
 
 def twins(pools, row, other):
@@ -52,13 +54,13 @@ def updates_of(states):
 def answers(model, tok, method, cfg, split):
     """`pred`: (documents, worlds, own update or that of the twin) tokens, beside the last value, the previous one and the one of the twin.
 
-    For R also `scaled`, the (documents, SCALED) tokens after five changes, and `sizes`, how much of each update is special to the document:
-    the root mean square of its difference from the mean over the batch.
+    For R also `scaled`, the (documents, SCALED, changed fact or untouched fact) tokens after five changes, and `sizes`, how much of each update is
+    special to the document: the root mean square of its difference from the mean over the batch.
     """
     pools, rows, markers, rng = load_pools(), load_rows("series", split), model.backbone.marker_ids.tolist(), np.random.default_rng(5)
     others = [unused_values(rng, pools, r["values"] + r["new"], 1)[0] for r in rows]
     made, pred = [twins(pools, r, o) for r, o in zip(rows, others)], np.full((len(rows), len(WORLDS), 2), -1, np.int32)
-    summed = {"scaled": np.full((len(rows), len(SCALED)), -1, np.int32), "sizes": np.full((len(rows), TRANSITIONS), np.nan, np.float32)} if method.arm == "residual" else {}
+    summed = {"scaled": np.full((len(rows), len(SCALED), 2), -1, np.int32), "sizes": np.full((len(rows), TRANSITIONS), np.nan, np.float32)} if method.arm == "residual" else {}
     for load_ in sorted({r["load"] for r in rows}):
         same = [i for i, r in enumerate(rows) if r["load"] == load_]
         for part in (same[at : at + cfg["eval_batch"]] for at in range(0, len(same), cfg["eval_batch"])):
@@ -67,13 +69,15 @@ def answers(model, tok, method, cfg, split):
                 with autocast(cfg):
                     first = [model.core.start(b["write"]["document"], b["write"]["document_mask"]).s for b in (own, twin)]
                     s, source = (model.strict_states(x, method, b["write"]["events"], TRANSITIONS)[-1] for x, b in zip(first, (own, twin)))
-                    read = lambda state: model.next_logits(model.vector_memory(state), own["suffix"], own["suffix_mask"]).argmax(-1).cpu().numpy()
+                    read = lambda state, b=own: model.next_logits(model.vector_memory(state), b["suffix"], b["suffix_mask"]).argmax(-1).cpu().numpy()
                     for u, updating in enumerate((s, source)):
                         pred[part, w, u] = read(next_state(model, method.rule, s, updating, TRANSITIONS, own["write"]["events"][TRANSITIONS]))
                     if summed and world == "five changes":
                         updates = updates_of(model.strict_states(first[0], method, own["write"]["events"], TRANSITIONS + 1))
+                        untouched = collate([series_episode(pools, rows[i], TRANSITIONS, again=True, asked=[rows[i]["a"]]) for i in part], markers, tok.pad_token_id, DEVICE, answers=False)
                         for k, weights in enumerate(SCALED.values()):
-                            summed["scaled"][part, k] = read(first[0].float() + sum(x * d for x, d in zip(weights, updates)))
+                            total = first[0].float() + sum(x * d for x, d in zip(weights, updates))
+                            summed["scaled"][part, k] = np.stack([read(total), read(total, untouched)], 1)
                         summed["sizes"][part] = torch.stack([(d - d.mean(0)).pow(2).mean(-1).sqrt() for d in updates], 1).cpu().numpy()
     previous = np.array([[m[w][2] for w in WORLDS] for m in made])
     return {"pred": pred, "last": np.array([r["new"][-1] for r in rows]), "previous": previous, "twin": np.array(others)} | summed
@@ -100,7 +104,7 @@ def main():
         print(f"{cfg['name']} {args.arm} seed {args.seed} {args.split}, {world}: percent with the own update and with that of the twin: {rates}")
     if "scaled" in found:
         print(f"{cfg['name']} {args.arm} seed {args.seed} {args.split}: percent with the last value:",
-              {name: round(100 * float((found["scaled"][:, k] == found["last"]).mean()), 1) for k, name in enumerate(SCALED)}, "sizes", found["sizes"].mean(0).round(1).tolist())
+              {name: round(100 * float((found["scaled"][:, k, 0] == found["last"]).mean()), 1) for k, name in enumerate(SCALED)}, "sizes", found["sizes"].mean(0).round(1).tolist())
 
 
 if __name__ == "__main__":

@@ -620,7 +620,8 @@ def test_removal_starts_from_the_saved_answers(small, arm):
     assert not any(t in r["values"] + r["new"] for t, r in zip(found["twin"], rows))
     assert ("scaled" in found) == ("sizes" in found) == (arm == "residual")
     if arm == "residual":  # the sum of all updates is the trained model, and a larger one is not
-        assert found["scaled"].shape == (7, 4) and np.array_equal(found["scaled"][:, 0], found["pred"][:, 1, 0]) and (found["scaled"] >= 0).all()
+        assert found["scaled"].shape == (7, 4, 2) and np.array_equal(found["scaled"][:, 0, 0], found["pred"][:, 1, 0]) and (found["scaled"] >= 0).all()
+        assert np.array_equal(found["scaled"][:, 0, 1], saved["again.pred"][:, 2, 0])  # the untouched fact
         assert found["sizes"].shape == (7, 5) and (found["sizes"] > 0).all()
 
 
@@ -629,7 +630,7 @@ def test_scaled_updates_add_up():
     updates = removal.updates_of(states)
     assert [u.tolist() for u in updates] == [[[x, 0.0]] for x in (1.0, 2.0, 3.0, 4.0, 5.0)]
     final = {name: (states[0] + sum(w * u for w, u in zip(weights, updates))).tolist()[0] for name, weights in removal.SCALED.items()}
-    assert final == {"as trained": [16, 1], "third update doubled": [19, 1], "last update doubled": [21, 1], "last update halved": [13.5, 1]}
+    assert final == {"as trained": [16, 1], "last update × 1.45": [pytest.approx(18.25), 1], "last update × 0.69": [pytest.approx(14.45), 1], "third update × 2": [19, 1]}
 
 
 def test_series_again_trains_on_its_own_file(small, monkeypatch):
