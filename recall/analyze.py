@@ -21,6 +21,7 @@ from analyze import table, write_csv
 from config import ROOT, read_rows
 from recall.data import CHANGES, EVENT_STEPS, TRANSITIONS, WORLDS, load_rows
 from recall.model import CARRY_ARMS
+from recall.removal import SCALED
 from recall.runs import cells, folder, load, report_dir, start_folder
 
 STUDIES = ("static", "static_k2", "static_k6", "static_long", "static_own", "static_pretrained", "edits", "series", "series_again", "short_squad", "short_squad_d2",
@@ -496,7 +497,7 @@ VERSIONS = ("last value", "1 before it", "2 before it", "3 before it", "4 before
 
 
 def series_tables(study):
-    out = {"trainings": training_rows(study), "removal": removal_rows(study)} if study.before else {}
+    out = {"trainings": training_rows(study), "late": late_rows(study), "removal": removal_rows(study), "strength": strength_rows(study)} if study.before else {}
     out |= {k: [] for k in ("changes", "contrasts", "by_time", "time_contrasts", "again", "again_contrasts", "again_values", "wrong_answers", "other_rules", "one_update", "by_load")}
     mean, times = lambda x: float(study.main.mean(x.astype(float)).mean() * 100), range(1 + TRANSITIONS)
     for access, arm in study.cells:
@@ -583,6 +584,38 @@ def removal_rows(study):
                            | {f"{'own update' if u == 0 else 'update of the twin'}: {k}": cell(summary(study.main, rate[key, u]))
                               for u in (0, 1) for k, key in (("last value", "last"), ("the one before it", "before"))}
                            | {"the one before it comes back, points": back["points"], "95% CI": back["95% CI"], "per seed": back["per seed"]})
+    return out
+
+
+def late_rows(study):
+    """Changes to one fact by the transition of the last one, after both trainings. With five changes the last one always comes at the end."""
+    out, seeds = [], [s for s in study.seeds(("state", C), ("state", R)) if s in study.before.seeds(("state", C), ("state", R))]
+    for n in CHANGES[1:] if seeds else ():
+        last = study.turns[:, :n].max(1)
+        then, now = ({arm: s.again("state", arm, seeds, n) for arm in (C, R)} for s in (study.before, study))
+        for t in np.unique(last).tolist():
+            here = Loads(np.where(last == t, study.loads, 0), study.cfg["primary_loads"])
+            for k in ("last value", "both right"):
+                out.append({"changes": n, "last one at transition": t, "rate": k}
+                           | {f"{SHORT[arm]}, {label}": float(here.mean(rates[arm][k]).mean() * 100) for arm in (C, R) for label, rates in (("first training", then), ("this one", now))}
+                           | {"difference": "R − C, this training"} | renamed(difference(here, now[R][k], now[C][k])))
+    return out
+
+
+def strength_rows(study):
+    """From recall.removal: which value R answers after five changes to one fact, if single updates in its sum are scaled."""
+    out, turns = [], np.arange(TRANSITIONS)
+    for training, s in (("first", study.before), ("this one", study)):
+        paths = [folder(s.cfg, "state", R, seed) / "eval" / f"removal_{s.split}.npz" for seed in s.cfg["seeds"]]
+        found = [dict(np.load(p)) for p in paths if p.exists()]
+        values = np.concatenate([study.new[:, 1:], study.old[:, -1:]], 1)  # of the five changes in their order, then the one in the document
+        for k, name in enumerate(SCALED) if found else ():
+            told = np.stack([f["scaled"][:, k] for f in found], 1)[..., None] == values[:, None]
+            share = lambda x: float(study.main.mean(x.astype(float)).mean() * 100)
+            sizes = np.mean([study.main.mean(f["sizes"]) for f in found], 0)
+            out.append({"training": training, "arm": SHORT[R], "seeds": len(found), "sum of the updates": name} | {f"value of change {t + 1}": share(told[..., t]) for t in turns}
+                       | {"value in the document": share(told[..., -1]), "none of these": share(~told.any(-1)),
+                          "size of updates 1 to 5, document part": " / ".join(f"{v:.1f}" for v in sizes) if k == 0 else None})
     return out
 
 
@@ -979,6 +1012,10 @@ NOTES = {  # table: (heading, how to read it)
     "trainings": ("This training against the first one", "The same arms, seeds and documents after the training of [`series`](../../series/{split}/report.md), where 19% of the documents changed one "
                   "fact again and again and 2% of the questions asked for such a fact. Here it is 50% and 12.5%. Points: this training minus the first one. In the rows `R − C` they "
                   "show how far the difference between the arms has moved."),
+    "late": ("One fact changed again and again, by the transition of the last change", "The last value, and with it the untouched fact, for the arms of both trainings. With five changes the "
+             "last one always comes at transition 5. With two or three it can come earlier, and then quiet transitions follow."),
+    "strength": ("Does the strongest update win?", "A test-time intervention from `recall.removal`. In R the final state is the first one plus all updates. After five changes to one fact, single updates "
+                 "are scaled in this sum. Percent of all answers. The size is the root mean square of what an update has special to the document."),
     "removal": ("Does an update remove the value that it replaces?", "A test-time intervention from `recall.removal`, for the arms of both trainings. The last event changes the asked fact, "
                 "for the first time or after four other changes of it. The update of this transition then comes from a twin document in which the fact had another value right before. "
                 "An update that removes the old value now removes a wrong one, and the real one comes back. If the update only adds the new value, nothing changes."),

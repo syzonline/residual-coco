@@ -14,7 +14,7 @@
 #   GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh confirm       # the core arms at every seed, then the test set
 #   GPUS=0 SEEDS="17" bash scripts/run_recall.sh test                # every finished run of STUDIES on the test set
 #   GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh parts         # delayed recall: what a slot passes on and what it adds
-#   GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh removal       # several changes: does an update remove the value that it replaces?
+#   GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh removal       # several changes: how does an update replace a value?
 #   SEEDS="17" bash scripts/run_recall.sh costs                      # time and memory of single documents, on a GPU that does nothing else
 #   bash scripts/run_recall.sh report                                # tables and figures from saved predictions, no training
 # Four runs fit side by side on one card: GPUS=0,0,0,0. STUDIES="static edits" limits confirm, test and costs to some studies,

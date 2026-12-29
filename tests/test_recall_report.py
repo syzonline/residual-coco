@@ -259,8 +259,25 @@ def test_two_trainings_are_compared_on_the_same_documents(small, reports, tmp_pa
             pred = np.stack([np.stack([new, new], 1)] * 2, 2)  # (documents, worlds, own update or that of the twin)
             if (name, arm) == ("series_again", "residual"):  # after five changes the value before the last one comes back in three documents
                 pred[:3, 1, 1] = before[:3, 1]
-            np.savez_compressed(folder / "eval" / "removal_val.npz", pred=pred, last=new, previous=before, twin=0 * new)
+            third = np.array([r["new"][2] for r in rows])
+            more = {"scaled": np.stack([new, third, new, np.where(np.arange(7) < 2, old[:, 5], 0)], 1), "sizes": np.tile([1.0, 2, 3, 4, 5], (7, 1))} if arm == "residual" else {}
+            np.savez_compressed(folder / "eval" / "removal_val.npz", pred=pred, last=new, previous=before, twin=0 * new, **more)
     read = reports("series_again")
+    strength = {(r["training"], r["sum of the updates"]): r for r in read("strength")}
+    assert len(strength) == 2 * 4 and strength["first", "as trained"]["size of updates 1 to 5, document part"] == "1.0 / 2.0 / 3.0 / 4.0 / 5.0"
+    shares = lambda name: [round(float(strength["this one", name][k]) * 7 / 100, 3) for k in (*(f"value of change {t}" for t in range(1, 6)), "value in the document", "none of these")]
+    assert shares("as trained") == shares("last update doubled") == [0, 0, 0, 0, 7, 0, 0]
+    assert shares("third update doubled") == [0, 0, 7, 0, 0, 0, 0] and shares("last update halved") == [0, 0, 0, 0, 0, 2, 5]
+    late, saved = read("late"), {arm: np.load(runs.folder(runs.load(path), "state", arm, 17) / "eval" / "val.npz")["again.pred"] for arm in ("coconut", "residual")}
+    for w, n in enumerate((2, 3, 5)):
+        for t in range(1, 6):
+            chosen = [i for i, r in enumerate(rows) if max(r["turns"][:n]) == t]
+            line = [r for r in late if (r["changes"], r["last one at transition"], r["rate"]) == (str(n), str(t), "last value")]
+            assert len(line) == bool(chosen)
+            if chosen:
+                c, r_ = (100 * np.mean([saved[arm][i, w, t] == rows[i]["new"][t - 1] for i in chosen]) for arm in ("coconut", "residual"))
+                got = [float(line[0][k]) for k in ("C, this one", "R, this one", "points", "documents")]
+                assert got == pytest.approx([c, r_, r_ - c, len(chosen)], abs=1e-3)
     removed = {(r["training"], r["arm"], r["changes of the fact"]): r for r in read("removal")}
     assert set(removed) == {(t, a, n) for t in ("first", "this one") for a in ("C", "R") for n in ("1", "5")}
     assert {k: round(float(r["the one before it comes back, points"]) * 7 / 100, 3) for k, r in removed.items() if float(r["the one before it comes back, points"])} == {("this one", "R", "5"): 3}
