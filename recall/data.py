@@ -1,8 +1,8 @@
-"""Episodes of the restricted-recall study: token pools, the two synthetic tasks, serialization and batching.
+"""Episodes of the restricted-recall study: token pools, the three synthetic tasks, serialization and batching.
 
-    python -m recall.data        # writes records/recall/pools.json and {static,edits}/{train,val,test}.jsonl with summary.json
+    python -m recall.data        # writes records/recall/pools.json and {static,edits,series}/{train,val,test}.jsonl with summary.json
 
-An episode holds what the model receives, in this order: a document, events that arrive at one transition, and queries that arrive
+An episode holds what the model receives, in this order: a document, events that arrive at single transitions, and queries that arrive
 after the write. Each query is read on its own. Roles, old values and twins are evaluation metadata and never reach the model.
 """
 
@@ -19,8 +19,9 @@ from config import RECORDS, find_model, read_rows, write_rows
 
 FOLDER = RECORDS / "recall"
 DATA_SEED = 20261227
-TASKS, SPLITS = ("static", "edits"), ("train", "val", "test")  # one random stream for each combination
+TASKS, SPLITS = ("static", "edits", "series"), ("train", "val", "test")  # one random stream for each combination
 LOADS, EDIT_LOADS, EVENT_STEPS = (1, 2, 4, 8, 16, 32), (4, 8, 16), (1, 3, 5)
+SERIES_LOADS, CHANGES, TRANSITIONS = (6, 8, 16), (1, 2, 3, 5), 5  # six slots have five transitions, and each one can change a fact of its own
 HELD_OUT = {"val": 500, "test": 2000}  # source documents per load
 QUERIES = 4  # independent queries per uncued document, fewer if it has fewer records
 WORLDS = ("target", "other", "reaffirm", "twin")
@@ -159,7 +160,50 @@ def edit_train_episode(pools, row):
     return edit_episode(pools, row, row["world"], row["t"])
 
 
+# --------------------------------------------------------------------------------- task 3: several changes in a row
+
+
+def series_row(rng, pools, load, first):
+    """One group. Fact `a` never changes. Transition t can set the fact `changed[t - 1]` to `new[t - 1]`.
+
+    A world with n changes uses the first n of `turns`. So it contains all worlds with fewer changes, and the change at `first` is in each.
+    """
+    keys, values = bindings(rng, pools, load)
+    a, *changed = rng.permutation(load)[: 1 + TRANSITIONS].tolist()
+    later = [t for t in (1 + rng.permutation(TRANSITIONS)).tolist() if t != first]
+    return {"load": load, "keys": keys, "values": values, "a": a, "changed": changed, "new": unused_values(rng, pools, values, TRANSITIONS),
+            "turns": [first, *later]}
+
+
+def series_episode(pools, row, n, again=False, asked=None):
+    """n changes to n facts, or with `again` n changes to one fact, the one whose turn comes last. Both end with the same event.
+
+    Without `asked`, the questions are about fact a and then the facts of transitions 1 to 5, whether they have changed or not.
+    """
+    turns, final, events = sorted(row["turns"][:n]), list(row["values"]), {}
+    for t in turns:
+        i = row["changed"][(turns[-1] if again else t) - 1]
+        final[i] = row["new"][t - 1]
+        events[t] = [pools["fixed"]["update"]] + record(pools, row["keys"][i], final[i])
+    queries = [lookup(pools, row["keys"][i], final[i], "kept" if final[i] == row["values"][i] else "changed", old=row["values"][i])
+               for i in asked or [row["a"], *row["changed"]]]
+    return Episode(f"{row['id']}-{'again' if again else 'several'}{n}", row["id"], row["split"], "series", static_document(pools, row), queries, events,
+                   meta={"load": row["load"], "changes": n, "again": again})
+
+
+def series_train_episode(pools, row):
+    """Asks for four facts picked at random. A fact is as likely to be asked for after a change as without one."""
+    return series_episode(pools, row, row["n"], row["again"], row["asked"])
+
+
+TRAIN_EPISODE = {"static": static_train_episode, "edits": edit_train_episode, "series": series_train_episode}
+
+
 # ------------------------------------------------------------------------------------------------- preparation
+
+
+def loads_of(task):
+    return {"static": LOADS, "edits": EDIT_LOADS, "series": SERIES_LOADS}[task]
 
 
 def stream(task, split):
@@ -171,12 +215,14 @@ def signature(row):
 
 
 def held_out_rows(task, pools, split, seen):
-    """Fixed evaluation groups, with the target position balanced in the static task. Documents never repeat."""
+    """Fixed evaluation groups. The target position and the transition of the first change are balanced. Documents never repeat."""
     rng, rows = stream(task, split), []
-    for load in LOADS if task == "static" else EDIT_LOADS:
+    make = {"static": lambda load, i: static_row(rng, pools, load, i % load), "edits": lambda load, i: edit_row(rng, pools, load),
+            "series": lambda load, i: series_row(rng, pools, load, 1 + i % TRANSITIONS)}[task]
+    for load in loads_of(task):
         for i in range(HELD_OUT[split]):
             while True:
-                row = static_row(rng, pools, load, i % load) if task == "static" else edit_row(rng, pools, load)
+                row = make(load, i)
                 if signature(row) not in seen:
                     break
             seen.add(signature(row))
@@ -186,14 +232,18 @@ def held_out_rows(task, pools, split, seen):
 
 def train_rows(task, pools, n, seen):
     """Loads, cues, lengths, event types and transitions are balanced over the n episodes, which are then shuffled."""
-    rng, rows, redrawn, loads = stream(task, "train"), [], 0, LOADS if task == "static" else EDIT_LOADS
+    rng, rows, redrawn, loads = stream(task, "train"), [], 0, loads_of(task)
     for i in range(n):
         load, turn = loads[i % len(loads)], i // len(loads)
         while True:
             if task == "static":
                 row = static_row(rng, pools, load, int(rng.integers(load))) | {"cued": turn % 2 == 1, "filler": turn // 2 % 2 == 1}
-            else:  # 4 of 5 events change a value. The fifth repeats it, as in the reaffirmation world
+            elif task == "edits":  # 4 of 5 events change a value. The fifth repeats it, as in the reaffirmation world
                 row = edit_row(rng, pools, load) | {"t": EVENT_STEPS[turn % 3], "world": "reaffirm" if turn // 3 % 5 == 4 else "target"}
+            else:  # one in four documents with several changes changes the same fact every time
+                changes, group = CHANGES[turn % len(CHANGES)], turn // len(CHANGES)
+                row = series_row(rng, pools, load, 1 + int(rng.integers(TRANSITIONS))) | {
+                    "n": changes, "again": changes > 1 and group % 4 == 3, "asked": rng.permutation(load)[:QUERIES].tolist()}
             if signature(row) not in seen:
                 break
             redrawn += 1
@@ -208,9 +258,8 @@ def prepare(task, pools, tok, n_train=100000):
         write_rows(FOLDER / task / f"{split}.jsonl", held_out[split])
     rows, redrawn = train_rows(task, pools, n_train, seen)
     write_rows(FOLDER / task / "train.jsonl", rows)
-    build = static_train_episode if task == "static" else edit_train_episode
-    episodes = [build(pools, r) for r in rows]
-    cells = Counter((r["load"], r["cued"], r["filler"]) if task == "static" else (r["load"], r["world"], r["t"]) for r in rows)
+    episodes = [TRAIN_EPISODE[task](pools, r) for r in rows]
+    cells = Counter(tuple(r[k] for k in {"static": ("load", "cued", "filler"), "edits": ("load", "world", "t"), "series": ("load", "n", "again")}[task]) for r in rows)
     summary = {
         "task": task, "data_seed": DATA_SEED, "train_episodes": n_train, "held_out_groups": {s: len(r) for s, r in held_out.items()},
         "train_rows_redrawn_because_held_out": redrawn, "train_cells_smallest_largest": [min(cells.values()), max(cells.values())],

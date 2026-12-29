@@ -128,3 +128,33 @@ The start was trained with one slot, where all rules are the same model. These a
 | First | 81.4 / 82.7 / 79.4 | 58.9 / 61.3 / 61.4 | 14.8 / 13.9 / 15.9 | 2.4 / 2.6 / 2.7 |
 
 An untrained transition of R already keeps a part of the memory. An untrained transition of C destroys nearly all of it within five steps. So R begins closer to the goal, and all arms then get the same number of updates on the same batches. The comparison says which rule learns to keep and edit a memory within this budget, not what either rule could reach without a limit. Item 4 tests a part of that question.
+
+## Follow-up: several changes in a row
+
+Written on 2026-12-28, before the first run of this task. The results of the main study were known by then. The task has its own documents, so no test document is used twice.
+
+**Question.** In the edit task one fact changes and four of the five transitions are quiet. R's lead there could come from the quiet ones alone, where it only has to leave its state as it is. Can R keep facts and write new ones at every transition?
+
+**Task** (`recall_series`). A document holds 6, 8 or 16 facts. One, two, three or five of them change, each at a transition of its own, drawn at random. With five changes no transition is quiet. One fact never changes. The smallest load is 6 instead of 4, because five facts can change and one has to stay.
+
+**The same document in every version.** Each evaluation document is scored with 1, 2, 3 and 5 changes. A version contains all changes of the smaller ones. The two scored facts are the same everywhere: the one that never changes, and the one that changes in every version, with the same new value at the same transition. So only the number of other changes differs.
+
+**One fact again and again.** In a second set of versions all changes hit the same fact, and the last event stays the same. Whoever adds to an old state has to remove every earlier value.
+
+**Training.** As in the edit task: `state` access, always six slots, 100,000 documents, the shared start of the seed, three epochs, the same batches for every arm. The four numbers of changes are equally frequent. One in four documents with several changes changes one fact again and again. No training document is without a change. One thing is different: four facts picked at random are asked for, changed or not. In the edit task half of the questions were about the changed fact. Here that would give a changed fact another weight for every number of changes.
+
+**Arms.** C, R and StepDecay at seeds 17, 29 and 43. Direct (`full` access) at seed 17, to see that the task can be solved with the text in view. The epoch is chosen on validation by the share of documents with both facts right, averaged over the four numbers of changes.
+
+**Primary endpoint.** R − C, both facts right, five changes, mean over N=6, 8, 16. Supported as above: the 95% interval excludes zero and every seed has the same sign.
+
+| # | Prediction | Reason |
+|---|---|---|
+| 5 | With five changes R still has both facts right more often than C | In the edit task the change cost R less of the other facts than C |
+| 6 | The lead is smaller than with one change | A quiet transition costs R almost nothing, and C a full rewrite. With five changes R has none left |
+| 7 | With five changes the lead is largest for facts that never changed or changed early, and close to zero for the last change | Only the former have to pass through further transitions |
+| 8 | If one fact changes again and again, R answers with an earlier value more often than C | R has to cancel each old value inside a sum. C writes a new state |
+| 9 | StepDecay lies between C and R | It did in all tasks so far |
+
+**What would change the reading.** If R − C is zero or negative with five changes, the carry only protects quiet steps, and the edit result of the main study shrinks to that. If 5 holds and 6 does not, quiet steps do not explain the lead. If 8 holds and outweighs the lead, R is a memory for different facts but not for one that keeps changing.
+
+Two test-time checks go with it. The finished weights are also run with the carry of C or R. And with five changes the update of one transition at a time is replaced by its mean over the documents: if an update writes only its own change, only that fact is lost.

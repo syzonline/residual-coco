@@ -176,6 +176,63 @@ def test_edit_report(small, reports):  # noqa: F811
     assert [round(float(event[k]) * 7 / 100, 4) for k in ("keep", "update", "stale", "joint")] == [5, 0, 7, 0] and len(read("shared_updates")) == 2 * 3
 
 
+def test_series_report(small, reports):  # noqa: F811
+    run, config = small
+    path = arms(config("series", "series", "[6]", "[]", "[6]"), "  state: [coconut, residual]\n")
+    for arm in ("coconut", "residual"):
+        run(train, path, "state", arm)
+        run(evaluate, path, "state", arm, "--split", "val")
+    rows, cfg = data.load_rows("series", "val"), runs.load(path)
+    old = np.array([[r["values"][i] for i in (r["a"], *r["changed"])] for r in rows])
+    new, first = np.array([[0, *r["new"]] for r in rows]), np.array([r["turns"][0] for r in rows])
+    now = np.stack([[[new[i, t] if t in r["turns"][:n] else old[i, t] for t in range(6)] for n in (0, 1, 2, 3, 5)] for i, r in enumerate(rows)])
+    again = np.stack([[[new[i, t] if t == max(r["turns"][:n]) else old[i, t] for t in range(6)] for n in (2, 3, 5)] for i, r in enumerate(rows)])
+
+    def perfect(arrays):
+        arrays["several.pred"], arrays["again.pred"], arrays["run_as_coconut.pred"] = now.copy(), again.copy(), now.copy()
+        for t in range(1, 6):  # an update writes its own fact and nothing else
+            arrays[f"shared_{t}.pred"] = np.where(np.arange(6) == t, old, now[:, 4])[:, None]
+
+    def flawed(arrays):
+        """Never changes anything after the second transition, forgets fact a of the first document, and mixes up two answers of the second."""
+        late = np.arange(6) > 2
+        arrays["several.pred"] = np.where(late, old[:, None], now)
+        arrays["several.pred"][0, 1:, 0] = 0
+        arrays["several.pred"][1, 4, 0], arrays["several.pred"][1, 1:, first[1]] = new[1, 3], old[1, 0]
+        arrays["again.pred"] = again.copy()
+        arrays["again.pred"][0, 2, 5], arrays["again.pred"][1, 2, 5], arrays["again.pred"][2, 2, 5] = old[0, 5], new[1, 2], 0  # original, second version, nonsense
+
+    rewrite(runs.folder(cfg, "state", "residual", 17), perfect)
+    rewrite(runs.folder(cfg, "state", "coconut", 17), flawed)
+    read = reports("series")
+    of7 = lambda text: round(float(str(text).split(" ")[0]) * 7 / 100, 1)  # documents, from a rate with one decimal
+    assert first.tolist() == [1, 2, 3, 4, 5, 1, 2]
+    five = only(read("changes"), arm="C", changes="5")
+    assert [of7(five[k]) for k in ("kept", "changed", "old value", "both right")] == [5, 3, 3, 2]  # documents 0, 5, 6 changed; 0 and 1 not kept
+    assert [of7(only(read("changes"), arm="R", changes=n)[k]) for n in ("1", "5") for k in ("kept", "changed", "both right", "all facts")] == [7] * 8
+    assert only(read("changes"), arm="R", changes="0, not trained")["both right"] == ""
+    # One change, six facts each: document 0 lost fact a, document 1 the changed one and documents 2 to 4 their late change.
+    assert of7(only(read("changes"), arm="C", changes="1")["all facts"]) == round((5 * 5 + 2 * 6) / 6, 1)
+    joint = only(read("contrasts"), difference="R − C", rate="both right", changes="5")
+    assert float(joint["points"]) == pytest.approx(500 / 7, abs=1e-3) and joint["documents where first is better"] == "5"
+    ones = only(read("contrasts"), difference="R − C", rate="both right", changes="1")
+    assert float(only(read("contrasts"), difference="R − C", rate="both right", changes="from 1 to 5")["points"]) == pytest.approx(float(joint["points"]) - float(ones["points"]), abs=1e-3)
+    late = {r["changed at transition"]: of7(r["right"]) for r in read("by_time") if r["arm"] == "C"}
+    assert late == {"never": 5, "1": 7, "2": 6, "3": 0, "4": 0, "5": 0}
+    assert float(only(read("time_contrasts"), difference="R − C", **{"changed at transition": "4"})["points"]) == 100
+    third = only(read("again"), arm="C", changes="5")
+    assert [of7(third[k]) for k in ("last value", "earlier value", "kept", "both right", "last value, earlier changes on other facts")] == [4, 2, 7, 4, 0]
+    wrong = {k: of7(v) for k, v in only(read("wrong_answers"), arm="C", changes="5").items() if ":" in k}
+    assert wrong == {"untouched fact: right": 5, "untouched fact: value of another change": 1, "untouched fact: another value of the document": 0, "untouched fact: anything else": 1,
+                     "changed fact: right": 3, "changed fact: its old value": 3, "changed fact: value of another change": 0, "changed fact: another value of the document": 1,
+                     "changed fact: anything else": 0}
+    one = [r for r in read("one_update") if r["arm"] == "R"]
+    assert [r["mean update used"] for r in one] == ["nowhere, as trained"] + [f"at transition {t}" for t in range(1, 6)]
+    assert [[float(r[k]) for k in ("its fact: new value", "its fact: old value", "other changed facts right", "untouched fact right")] for r in one] == [[100, 0, 100, 100]] + [[0, 100, 100, 100]] * 5
+    assert only(read("other_rules"), arm="R", **{"run with the rule of": "C"})["both right, changes: 5"] == "100.0"
+    assert {(r["changes"], r["arm"]) for r in read("document_part")} == {("5", "C"), ("5", "R"), ("1", "C"), ("1", "R")}
+
+
 def test_text_report(small, reports, tmp_path):  # noqa: F811
     _, config = small
     path = arms(config("short_squad", "short_squad"), "  state: [coconut, residual]\n  full: [direct]\n")

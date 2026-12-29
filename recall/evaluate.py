@@ -19,7 +19,7 @@ import torch.nn.functional as F
 
 from checkpoints import DEVICE, autocast
 from config import write_rows
-from recall.data import EVENT_STEPS, WORLDS, collate, edit_episode, edit_train_episode, load_pools, load_rows, static_episode, static_train_episode
+from recall.data import CHANGES, EVENT_STEPS, TRAIN_EPISODE, TRANSITIONS, WORLDS, collate, edit_episode, load_pools, load_rows, series_episode, static_episode
 from recall.model import ACCESS, CARRY_ARMS, map_cache
 from recall.runs import budgets_of, folder, load, load_trained
 from recall.text import ANSWER_LIMIT, VARIANTS, by_document, exact, f1, text_episode
@@ -158,7 +158,36 @@ def edit_arrays(model, tok, method, cfg, split):
     return out
 
 
-ARRAYS = {"static": static_arrays, "edits": edit_arrays}
+def series_arrays(model, tok, method, cfg, split):
+    """(groups, worlds, facts). Fact 0 never changes, fact t can change at transition t.
+
+    `several` has 0, 1, 2, 3 and 5 changes to different facts, `again` has 2, 3 and 5 changes to one fact. The rest are controls on these worlds.
+    """
+    pools, rows, out, budget = load_pools(), load_rows("series", split), {}, [cfg["primary_budget"]]
+    several, every = [series_episode(pools, r, n) for r in rows for n in (0, *CHANGES)], [series_episode(pools, r, TRANSITIONS) for r in rows]
+
+    def store(name, episodes, by=method, **options):
+        for key, values in zip(("pred", "nll"), ask(model, tok, by, episodes, cfg, budget, **options)):
+            out[f"{name}.{key}"] = values[..., 0].reshape(len(rows), -1, 1 + TRANSITIONS)
+
+    store("several", several)
+    store("again", [series_episode(pools, r, n, again=True) for r in rows for n in CHANGES[1:]])
+    if method.arm not in ("direct", "question_only"):
+        store("swapped", every, change=neighbour_memory)
+    if method.arm in CARRY_ARMS:
+        for name, n in (("motion", TRANSITIONS), ("motion_one", 1)):
+            ask(model, tok, method, [series_episode(pools, r, n) for r in rows], cfg, budget, trace=(trace := []))
+            out[name] = motion(trace, len(rows), method.rule)
+        for other in ("coconut", "residual"):  # the same weights with the carry of C or R
+            if other != method.arm:
+                store(f"run_as_{other}", several, by=replace(method, arm=other))
+        if method.access == "state":  # with a change at every transition, one update at a time knows nothing about the single document
+            for t in range(1, 1 + TRANSITIONS):
+                store(f"shared_{t}", every, shared=(t,))
+    return out
+
+
+ARRAYS = {"static": static_arrays, "edits": edit_arrays, "series": series_arrays}
 
 
 # --------------------------------------------------------------------------------------------------- natural text
@@ -247,6 +276,8 @@ def costs(model, tok, method, cfg, documents=30, warmup=5):
         episodes = [static_episode(pools, r, "uncued", 4) for r in rows if r["load"] == largest][:documents]
     elif cfg["task"] == "edits":
         episodes = [edit_episode(pools, r, "target", cfg["primary_step"]) for r in rows if r["load"] == largest][:documents]
+    elif cfg["task"] == "series":
+        episodes = [series_episode(pools, r, TRANSITIONS) for r in rows if r["load"] == largest][:documents]
     else:
         episodes = [text_episode(tok, [r]) for r in rows[:documents]]
     markers, K, run, calls, out = model.backbone.marker_ids.tolist(), cfg["primary_budget"], model.backbone.run, [], []
@@ -284,8 +315,8 @@ def training_episodes(cfg, tok):
     rows = load_rows(cfg["task"], "train", cfg.get("train_subset"))
     if cfg["task"] in VARIANTS:
         return [text_episode(tok, [r]) for r in rows]
-    build, pools = {"static": static_train_episode, "edits": edit_train_episode}[cfg["task"]], load_pools()
-    return [build(pools, r) for r in rows]
+    pools = load_pools()
+    return [TRAIN_EPISODE[cfg["task"]](pools, r) for r in rows]
 
 
 def macro(correct, loads, chosen):
@@ -295,7 +326,7 @@ def macro(correct, loads, chosen):
 
 def validate(model, tok, method, cfg):
     """The score that selects the epoch, at the primary budget: exact match on text, otherwise the mean over loads of uncued recall
-    or of joint success after an edit."""
+    or of joint success after an edit. With several changes, the mean over their number of getting fact a and the first change right."""
     if cfg["task"] in VARIANTS:
         rows = load_rows(cfg["task"], "val")
         found = answer(model, tok, method, rows, cfg, [cfg["primary_budget"]])
@@ -306,15 +337,20 @@ def validate(model, tok, method, cfg):
     loads, budgets = np.array([r["load"] for r in rows]), budgets_of(cfg, method)
     if cfg["task"] == "static":
         episodes = [static_episode(pools, r) for r in rows]
-    else:
+    elif cfg["task"] == "edits":
         episodes = [edit_episode(pools, r, "target", cfg["primary_step"]) for r in rows]
+    else:
+        episodes = [series_episode(pools, r, n, asked=[r["a"], r["changed"][r["turns"][0] - 1]]) for n in CHANGES for r in rows]
+        loads = np.tile(loads, len(CHANGES))
     pred, nll = ask(model, tok, method, episodes, cfg, budgets)
     gold = np.array([[q.answer[0] for q in e.queries] for e in episodes])[..., None]
     right, at = (pred == gold).all(1), budgets.index(cfg["primary_budget"])
     out = {"score": macro(right[:, at], loads, cfg["primary_loads"]), "nll": macro(nll.mean(1)[:, at], loads, cfg["primary_loads"])}
     out["by_load"] = {int(n): [round(float(right[loads == n, b].mean()), 4) for b in range(len(budgets))] for n in np.unique(loads)}
-    if cfg["task"] == "edits":
+    if cfg["task"] != "static":
         out["keep_update"] = [round(macro((pred == gold)[:, i, at], loads, cfg["primary_loads"]), 4) for i in (0, 1)]
+    if cfg["task"] == "series":
+        out["by_changes"] = {n: round(macro(r, loads[: len(rows)], cfg["primary_loads"]), 4) for n, r in zip(CHANGES, np.split(right[:, at], len(CHANGES)))}
     return out
 
 

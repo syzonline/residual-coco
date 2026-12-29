@@ -15,7 +15,7 @@ from transformers import GPT2Config, GPT2LMHeadModel
 
 from backbone import GPT2Backbone
 from recall import analyze, data, evaluate, parts, runs, text, train, warmup
-from recall.data import Episode, Query, collate, edit_episode, static_episode
+from recall.data import CHANGES, Episode, Query, collate, edit_episode, series_episode, static_episode
 from recall.model import ACCESS, CARRY_ARMS, Method, RecallModel, map_cache
 from rollout import LatentReasoner
 from test_checks import BOT, EOT, LATENT, PAD, gpt2  # noqa: F401, a fixture
@@ -283,16 +283,53 @@ def test_edit_worlds_and_answers_by_hand(recall):
         assert same == [True, True, True, False, False]
 
 
+SERIES = {"id": "x", "split": "val", "load": 6, "keys": [10, 11, 12, 13, 14, 15], "values": [26, 27, 28, 29, 30, 31], "a": 2, "changed": [5, 0, 4, 1, 3],
+          "new": [32, 33, 34, 35, 36], "turns": [4, 1, 5, 2, 3]}  # transition 4 brings the first change, to record 1
+
+
+def test_series_worlds_and_answers_by_hand():
+    several, again = ({n: series_episode(POOLS, SERIES, n, again=a) for n in (0, *CHANGES)} for a in (False, True))
+    change = lambda key, value: [6, key, 2, value, 3]
+    assert several[0].events == {} and several[1].events == again[1].events == {4: change(11, 35)}
+    assert several[3].events == {1: change(15, 32), 4: change(11, 35), 5: change(13, 36)}
+    assert several[5].events == {1: change(15, 32), 2: change(10, 33), 3: change(14, 34), 4: change(11, 35), 5: change(13, 36)}
+    assert again[3].events == {1: change(13, 32), 4: change(13, 35), 5: change(13, 36)}  # the same turns and values, and the same last event
+    for worlds in (several, again):
+        assert all(e.document == several[0].document for e in worlds.values())
+        assert all([q.tokens for q in e.queries] == [[k, 2] for k in (12, 15, 10, 14, 11, 13)] for e in worlds.values())  # the question never tells
+    answers = lambda worlds: {n: [q.answer[0] for q in e.queries] for n, e in worlds.items()}
+    assert answers(several) == {0: [28, 31, 26, 30, 27, 29], 1: [28, 31, 26, 30, 35, 29], 2: [28, 32, 26, 30, 35, 29], 3: [28, 32, 26, 30, 35, 36], 5: [28, 32, 33, 34, 35, 36]}
+    assert answers(again) == answers(several) | {2: [28, 31, 26, 30, 35, 29], 3: [28, 31, 26, 30, 27, 36], 5: [28, 31, 26, 30, 27, 36]}
+    assert [q.role for q in several[2].queries] == ["kept", "changed", "kept", "kept", "changed", "kept"]
+    asked = data.series_train_episode(POOLS, SERIES | {"n": 2, "again": False, "asked": [1, 5, 0, 2]}).queries
+    assert [(q.tokens[0], q.answer[0]) for q in asked] == [(11, 35), (15, 32), (10, 26), (12, 28)]
+
+
+@pytest.mark.parametrize("access", ["state", "full"])
+def test_changes_at_different_transitions_share_a_batch(recall, access):
+    worlds = [series_episode(POOLS, SERIES, n) for n in (0, *CHANGES)] + [series_episode(POOLS, SERIES, 3, again=True)]
+    for method in [Method(arm, access) for arm in ("coconut", "residual", "residual_step_decay")]:
+        together = logits(recall, method, collate(worlds, MARKERS, PAD), 6)
+        alone = torch.cat([logits(recall, method, collate([w], MARKERS, PAD), 6) for w in worlds])
+        assert_close(together, alone, atol=2e-4, rtol=1e-3)
+        traces = [[], []]  # with one and with two changes nothing differs before transition 1, where the second one arrives
+        for e, trace in zip(worlds[1:3], traces):
+            recall.write(method, **collate([e], MARKERS, PAD)["write"], budgets=(6,), trace=trace)
+        assert torch.equal(traces[0][0][0], traces[1][0][0]) and not torch.equal(traces[0][1][0], traces[1][1][0])
+
+
 def test_held_out_documents_never_train_and_cells_are_balanced(monkeypatch):
     monkeypatch.setattr(data, "HELD_OUT", {"val": 6, "test": 12})
     big = POOLS | {"keys": list(range(100, 4196)), "values": list(range(5000, 5256)), "fillers": list(range(6000, 7024))}
-    for task, cell in (("static", ("load", "cued", "filler")), ("edits", ("load", "t", "world"))):
+    for task, cell, sizes in (("static", ("load", "cued", "filler"), {30}), ("edits", ("load", "t", "world"), {64, 16}), ("series", ("load", "n", "again"), {60, 45, 15})):
         seen = set()
         held = [r for split in ("val", "test") for r in data.held_out_rows(task, big, split, seen)]
         assert len(seen) == len(held) and held[:6] == data.held_out_rows(task, big, "val", set())[:6]
         rows, _ = data.train_rows(task, big, 720, seen)
         assert not {data.signature(r) for r in rows} & {data.signature(r) for r in held}
-        assert set(Counter(tuple(r[c] for c in cell) for r in rows).values()) == ({30} if task == "static" else {64, 16})
+        assert set(Counter(tuple(r[c] for c in cell) for r in rows).values()) == sizes
+    assert set(Counter((r["load"], r["turns"][0]) for r in held if r["split"] == "test").values()) == {2, 3}  # twelve documents, five transitions
+    assert all(sorted(r["turns"]) == [1, 2, 3, 4, 5] and len({r["a"], *r["changed"]}) == 6 and not set(r["new"]) & set(r["values"]) for r in held + rows)
     monkeypatch.setattr(data, "LOADS", (1, 2))  # so few possible documents that the draws must collide
     seen = set()
     held = data.held_out_rows("static", POOLS, "test", seen)
@@ -344,6 +381,7 @@ def small(monkeypatch, tmp_path):
     """Tiny data, a tiny model behind the real loaders, and a function that runs one of the programs."""
     monkeypatch.setattr(data, "LOADS", (1, 2, 4))
     monkeypatch.setattr(data, "EDIT_LOADS", (4,))
+    monkeypatch.setattr(data, "SERIES_LOADS", (6,))
     monkeypatch.setattr(data, "HELD_OUT", {"val": 7, "test": 8})
     monkeypatch.setattr(data, "FOLDER", tmp_path / "records")
     monkeypatch.setattr(runs, "RUNS", tmp_path / "runs")
@@ -471,6 +509,27 @@ def test_edit_runs_and_the_forced_coefficient(small, access, arm):
         assert np.allclose(got["worlds.nll"][:, 0, :, 0], got["no_event.nll"][:, None, 0], atol=1e-5)
     # Passes: the document, then five transitions with the event inside one of them, or six slots and the event in the growing cache.
     assert cost_of(run, path, access, arm)["write_passes"] == {"identity": 1, "direct": 1 + 1}.get(arm, 1 + 5 if access == "state" else 1 + 6 + 1)
+
+
+@pytest.mark.parametrize("access, arm", [("state", "residual"), ("state", "residual_step_decay"), ("full", "direct")])
+def test_series_runs(small, access, arm):
+    run, config = small
+    path = config("series", "series", "[6]", "[]", "[6]")
+    run(train, path, access, arm)
+    run(evaluate, path, access, arm, "--split", "val")
+    out = runs.folder(runs.load(path), access, arm, 17)
+    got, rows = np.load(out / "eval" / "val.npz"), data.load_rows("series", "val")
+    assert got["several.pred"].shape == (7, 5, 6) and got["again.nll"].shape == (7, 3, 6)
+    # The score of the chosen epoch, again from the saved answers: fact a and the first change, over 1, 2, 3 and 5 changes.
+    right = [[p[0] == r["values"][r["a"]] and p[r["turns"][0]] == r["new"][r["turns"][0] - 1] for p in worlds[1:]] for r, worlds in zip(rows, got["several.pred"])]
+    chosen = json.loads((out / "selection.json").read_text())["selected"]
+    assert chosen["score"] == pytest.approx(np.mean(right)) and [chosen["by_changes"][str(n)] for n in CHANGES] == pytest.approx(np.mean(right, 0), abs=1e-4)
+    state = access == "state"
+    assert ("shared_5.pred" in got) == ("motion_one" in got) == ("run_as_coconut.pred" in got) == state and ("run_as_residual.pred" in got) == (arm == "residual_step_decay")
+    if state:
+        assert got["shared_3.pred"].shape == (7, 1, 6) and got["motion"].shape == got["motion_one"].shape == (7, 6, 6)
+        assert not np.allclose(got["run_as_coconut.nll"], got["several.nll"])
+    assert cost_of(run, path, access, arm)["write_passes"] == (1 + 5)
 
 
 START = """start: {{lr: 1.0e-3, batch_size: 4, updates: {updates}, loads: [2, 4], keys: 4, next_below: {below}, validate_every: 40}}

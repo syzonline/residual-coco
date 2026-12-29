@@ -19,11 +19,12 @@ import numpy as np
 
 from analyze import table, write_csv
 from config import ROOT, read_rows
-from recall.data import EVENT_STEPS, WORLDS, load_rows
+from recall.data import CHANGES, EVENT_STEPS, TRANSITIONS, WORLDS, load_rows
 from recall.model import CARRY_ARMS
 from recall.runs import cells, folder, load, report_dir, start_folder
 
-STUDIES = ("static", "static_k2", "static_k6", "static_long", "static_own", "static_pretrained", "edits", "short_squad", "short_squad_d2", "squad_paragraph")
+STUDIES = ("static", "static_k2", "static_k6", "static_long", "static_own", "static_pretrained", "edits", "series", "short_squad", "short_squad_d2",
+           "squad_paragraph")
 C, R, DECAY, FIRST = "coconut", "residual", "residual_step_decay", "residual_first"
 SHORT = {C: "C", R: "R", DECAY: "StepDecay", FIRST: "First", "identity": "Identity", "direct": "Direct", "question_only": "Question only",
          "pause": "Pause", "gist": "Gist", "rmt": "RMT"}
@@ -113,6 +114,14 @@ class Study:
     def seeds(self, *arms):
         """Seeds for which every (access, arm) exists."""
         return [s for s in self.cfg["seeds"] if all((*a, s) in self.data for a in arms)]
+
+    def matched(self):
+        """(access, first arm, second arm, common seeds) of every difference that the finished runs allow."""
+        for access in dict.fromkeys(x for x, _ in self.cells):
+            for a, b in PAIRS:
+                seeds = self.seeds((access, a), (access, b)) if {(access, a), (access, b)} <= set(self.cells) else []
+                if seeds:
+                    yield access, a, b, seeds
 
     def facts(self, access, arm, seed):
         path = folder(self.cfg, access, arm, seed)
@@ -244,23 +253,19 @@ def start_rows(study):
 def static_contrasts(study):
     """Differences at every budget, and the difference in the change from one slot to six."""
     K0, out = study.cfg["primary_budget"], []
-    for access in dict.fromkeys(a for a, _ in study.cells):
-        for a, b in PAIRS:
-            seeds = study.seeds((access, a), (access, b)) if {(access, a), (access, b)} <= set(study.cells) else []
-            if not seeds:
-                continue
-            name = {"access": access, "difference": f"{SHORT[a]} − {SHORT[b]}"}
-            get = lambda arm, K, **kw: study.scores(access, arm, seeds, K, **kw)
-            for K in study.cfg["budgets"]:
-                out.append(name | {"K": str(K)} | renamed(difference(study.main, get(a, K), get(b, K)))
-                           | {"answer NLL": cell(summary(study.main, get(a, K, kind="nll") - get(b, K, kind="nll"), 1), True, 2)})
-            if "identity" not in (a, b) and min(study.cfg["budgets"]) == 1 < K0:
-                out.append(name | {"K": f"change from 1 to {K0}"} | renamed(difference(study.main, get(a, K0) - get(a, 1), get(b, K0) - get(b, 1))))
+    for access, a, b, seeds in study.matched():
+        name = {"access": access, "difference": f"{SHORT[a]} − {SHORT[b]}"}
+        get = lambda arm, K, **kw: study.scores(access, arm, seeds, K, **kw)
+        for K in study.cfg["budgets"]:
+            out.append(name | {"K": str(K)} | renamed(difference(study.main, get(a, K), get(b, K)), "recall, points")
+                       | {"answer NLL": cell(summary(study.main, get(a, K, kind="nll") - get(b, K, kind="nll"), 1), True, 2)})
+        if "identity" not in (a, b) and min(study.cfg["budgets"]) == 1 < K0:
+            out.append(name | {"K": f"change from 1 to {K0}"} | renamed(difference(study.main, get(a, K0) - get(a, 1), get(b, K0) - get(b, 1)), "recall, points"))
     return out
 
 
-def renamed(found):
-    return {"recall, points" if k == "difference" else k: v for k, v in found.items()}
+def renamed(found, label="points"):
+    return {label if k == "difference" else k: v for k, v in found.items()}
 
 
 def target(study, access, arm, seeds, K, name, gold=None, query=0):
@@ -310,30 +315,30 @@ def place_rows(study, access, arm, seeds, name, K):
     return out
 
 
-def movement(study, access, arm):
+def movement(study, access, arm, name="motion"):
     """The numbers of evaluate.motion, (seeds x documents, slots, numbers), for the primary loads and up to the primary budget."""
     chosen = np.isin(study.loads, study.cfg["primary_loads"])
-    return np.concatenate([study.data[access, arm, s]["motion"][chosen, : study.cfg["primary_budget"]] for s in study.seeds((access, arm))])
+    return np.concatenate([study.data[access, arm, s][name][chosen, : study.cfg["primary_budget"]] for s in study.seeds((access, arm))])
 
 
-def motion_rows(study):
+def motion_rows(study, name="motion"):
     """Medians over documents and seeds of everything that evaluate.motion saves."""
     names = ("size of the state", "size of z - x", "turn of the next input, degrees", "document part of the state", "document part of the update",
              "document part, cosine with slot 1")
     out = []
     for access, arm in study.cells:
         if arm in CARRY_ARMS and study.seeds((access, arm)):
-            for t, m in enumerate(np.median(movement(study, access, arm), 0)):
+            for t, m in enumerate(np.median(movement(study, access, arm, name), 0)):
                 out.append({"access": access, "arm": SHORT[arm], "slot": t + 1} | {k: None if np.isnan(v) else float(v) for k, v in zip(names, m)})
     return out
 
 
-def part_rows(study):
+def part_rows(study, name="motion"):
     """The document part of the state in one line per arm: how much of the first one is left, and how much each transition writes."""
     out = []
     for access, arm in study.cells:
         if arm in CARRY_ARMS and study.seeds((access, arm)):
-            m = movement(study, access, arm)
+            m = movement(study, access, arm, name)
             cosine, ratio = np.median(m[:, 1:, 5], 0), np.median(m[:, :-1, 4] / m[:, :-1, 3], 0)
             out.append({"access": access, "arm": SHORT[arm], "seeds": len(study.seeds((access, arm))),
                         f"cosine with slot 1, at slots 2 to {len(m[0])}": " / ".join(f"{v:.2f}" for v in cosine),
@@ -413,17 +418,143 @@ def edit_tables(study):
             for label, pred in (("nowhere, as trained", main), ("at the four steps without an event", study.predictions(access, arm, seeds, "shared_rest")),
                                 ("at the event only", study.predictions(access, arm, seeds, "shared_event"))):
                 out["shared_updates"].append(name | {"mean update used": label, "seeds": len(seeds)} | {k: mean(v) for k, v in study.rates(pred).items()})
-    for access in dict.fromkeys(x for x, _ in study.cells):
-        for a, b in PAIRS:
-            seeds = study.seeds((access, a), (access, b)) if {(access, a), (access, b)} <= set(study.cells) else []
-            if seeds:
-                first, second = (study.rates(study.predictions(access, arm, seeds, "worlds", "target", t0)) for arm in (a, b))
-                out["contrasts"] += [{"access": access, "difference": f"{SHORT[a]} − {SHORT[b]}", "rate": k} | {
-                    "points" if n == "difference" else n: v for n, v in difference(study.main, first[k], second[k]).items()} for k in RATES]
+    for access, a, b, seeds in study.matched():
+        first, second = (study.rates(study.predictions(access, arm, seeds, "worlds", "target", t0)) for arm in (a, b))
+        out["contrasts"] += [{"access": access, "difference": f"{SHORT[a]} − {SHORT[b]}", "rate": k} | renamed(difference(study.main, first[k], second[k])) for k in RATES]
     return out | {"document_part": part_rows(study), "motion": motion_rows(study)}
 
 
-# ------------------------------------------------------------------------------------------------- task 3: SQuAD
+# -------------------------------------------------------------------------------- task 3: several changes in a row
+
+
+class Series(Study):
+    """The last axis of all answers is the fact: 0 never changes, t can change at transition t."""
+
+    def __init__(self, name, split):
+        super().__init__(name, split)
+        if not self.data:
+            return
+        self.loads, self.turns = np.array([r["load"] for r in self.rows]), np.array([r["turns"] for r in self.rows])
+        self.first = self.turns[:, 0]  # the fact that changes in every world
+        self.rank = np.insert(np.argsort(self.turns, 1), 0, TRANSITIONS, 1)  # n changes are those of the facts with rank < n
+        self.old = np.array([[r["values"][i] for i in (r["a"], *r["changed"])] for r in self.rows])
+        self.new = np.array([[-1, *r["new"]] for r in self.rows])
+        self.main = Loads(self.loads, self.cfg["primary_loads"])
+
+    def answers(self, access, arm, seeds, name, world=0):
+        """(documents, seeds, facts) token ids."""
+        return np.stack([self.data[access, arm, s][f"{name}.pred"][:, world] for s in seeds], 1)
+
+    def several(self, access, arm, seeds, n, name="several"):
+        return self.answers(access, arm, seeds, name, (0, *CHANGES).index(n))
+
+    def right(self, pred, n):
+        return pred == np.where(self.rank < n, self.new, self.old)[:, None]
+
+    def rates(self, pred, n):
+        """(documents, seeds) matrices for n changes to n facts. The untouched and the changed fact are the same ones in every world.
+
+        `all facts` is the share of the whole document that is right. The untouched facts that were asked stand for all untouched ones.
+        """
+        right, touched, loads = self.right(pred, n), (self.rank < n)[:, None], self.loads[:, None]
+        untouched = (right & ~touched).sum(2) / (~touched).sum(2)
+        out = {"kept": right[..., 0], "all facts": ((loads - n) * untouched + (right & touched).sum(2)) / loads}
+        if n:
+            changed = pick(right, self.first)
+            out |= {"changed": changed, "old value": pick(pred, self.first) == pick(self.old, self.first)[:, None], "both right": right[..., 0] & changed}
+        return {k: v.astype(float) for k, v in out.items()}
+
+    def again(self, access, arm, seeds, n):
+        """The same for n changes to one fact, the one whose turn comes last. The last rate belongs to the world where the earlier changes
+        hit other facts. It ends with the same event."""
+        pred, last = self.answers(access, arm, seeds, "again", CHANGES[1:].index(n)), self.turns[:, :n].max(1)
+        earlier = np.where((self.rank < n) & (np.arange(1 + TRANSITIONS) != last[:, None]), self.new, -1)
+        earlier[:, 0] = pick(self.old, last)
+        asked, kept = pick(pred, last), pred[..., 0] == self.old[:, :1]
+        right = asked == pick(self.new, last)[:, None]
+        out = {"last value": right, "earlier value": (asked[..., None] == earlier[:, None]).any(2), "kept": kept, "both right": right & kept,
+               "last value, earlier changes on other facts": pick(self.right(self.several(access, arm, seeds, n), n), last)}
+        return {k: v.astype(float) for k, v in out.items()}
+
+
+def pick(values, fact):
+    """values[i, ..., fact[i]] for every document i."""
+    return np.take_along_axis(values, fact.reshape(-1, *[1] * (values.ndim - 1)), -1)[..., 0]
+
+
+SERIES_RATES = ("kept", "changed", "old value", "both right", "all facts")
+
+
+def series_tables(study):
+    out = {k: [] for k in ("changes", "contrasts", "by_time", "time_contrasts", "again", "again_contrasts", "wrong_answers", "other_rules", "one_update", "by_load")}
+    mean, times = lambda x: float(study.main.mean(x.astype(float)).mean() * 100), range(1 + TRANSITIONS)
+    for access, arm in study.cells:
+        seeds = study.seeds((access, arm))
+        if not seeds:
+            continue
+        name, saved = {"access": access, "arm": SHORT[arm], "seeds": len(seeds)}, study.data[access, arm, seeds[0]]
+        rates = {n: study.rates(study.several(access, arm, seeds, n), n) for n in (0, *CHANGES)}
+        for n, found in rates.items():
+            row = name | {"changes": n or "0, not trained"} | {k: cell(summary(study.main, found[k])) if k in found else None for k in SERIES_RATES}
+            if n:
+                row["both right, per seed"] = " / ".join(f"{v:.1f}" for v in summary(study.main, found["both right"])["per_seed"])
+            if n == TRANSITIONS and "swapped.pred" in saved:
+                row["both right with the memory of another document"] = mean(study.rates(study.answers(access, arm, seeds, "swapped"), n)["both right"])
+            out["changes"].append(row)
+            out["by_load"] += [name | {"changes": n, "N": N} | {k: float(Loads(study.loads, [N]).mean(v).mean() * 100) for k, v in found.items()}
+                               for N in study.cfg["primary_loads"]]
+        pred = study.several(access, arm, seeds, TRANSITIONS)
+        right = study.right(pred, TRANSITIONS)
+        for t in times:
+            here = Loads(np.where(study.first == t, study.loads, 0), study.cfg["primary_loads"]) if t else None
+            out["by_time"].append(name | {"changed at transition": t or "never", "right": cell(summary(study.main, right[..., t].astype(float))),
+                                          "old value": mean(pred[..., t] == study.old[:, [t]]) if t else None,
+                                          "right, if it is the only change": cell(summary(here, rates[1]["changed"])) if t else None})
+        out["again"] += [name | {"changes": n} | {k: cell(summary(study.main, v)) for k, v in study.again(access, arm, seeds, n).items()} for n in CHANGES[1:]]
+        out["wrong_answers"] += [name | {"changes": n} | {k: mean(v) for k, v in wrong_answers(study, study.several(access, arm, seeds, n), n).items()}
+                                 for n in (1, TRANSITIONS)]
+        for other in ("coconut", "residual"):
+            if f"run_as_{other}.pred" in saved:
+                found = {n: study.rates(study.several(access, arm, seeds, n, f"run_as_{other}"), n) for n in CHANGES}
+                out["other_rules"].append(name | {"run with the rule of": SHORT[other]} | {f"both right, changes: {n}": mean(found[n]["both right"]) for n in CHANGES}
+                                          | {f"{k}, changes: {TRANSITIONS}": mean(found[TRANSITIONS][k]) for k in ("kept", "changed", "old value")})
+        for t in times if "shared_1.pred" in saved else ():
+            pred = study.answers(access, arm, seeds, f"shared_{t}") if t else pred
+            right, own, others = study.right(pred, TRANSITIONS), [t] if t else times[1:], [u for u in times[1:] if u != t]
+            out["one_update"].append(name | {"mean update used": f"at transition {t}" if t else "nowhere, as trained", "its fact: new value": mean(right[..., own].mean(2)),
+                                             "its fact: old value": mean((pred == study.old[:, None])[..., own].mean(2)),
+                                             "other changed facts right": mean(right[..., others].mean(2)), "untouched fact right": mean(right[..., 0])})
+    for access, a, b, seeds in study.matched():
+        name = {"access": access, "difference": f"{SHORT[a]} − {SHORT[b]}"}
+        first, second = ({n: study.rates(study.several(access, arm, seeds, n), n) for n in CHANGES} for arm in (a, b))
+        for k in SERIES_RATES:
+            out["contrasts"] += [name | {"rate": k, "changes": str(n)} | renamed(difference(study.main, first[n][k], second[n][k])) for n in CHANGES]
+            gain = [rates[TRANSITIONS][k] - rates[1][k] for rates in (first, second)]
+            out["contrasts"].append(name | {"rate": k, "changes": f"from 1 to {TRANSITIONS}"} | renamed(difference(study.main, *gain)))
+        first, second = (study.right(study.several(access, arm, seeds, TRANSITIONS), TRANSITIONS).astype(float) for arm in (a, b))
+        out["time_contrasts"] += [name | {"changed at transition": t or "never"} | renamed(difference(study.main, first[..., t], second[..., t])) for t in times]
+        for n in CHANGES[1:]:
+            first, second = (study.again(access, arm, seeds, n) for arm in (a, b))
+            out["again_contrasts"] += [name | {"changes": n, "rate": k} | renamed(difference(study.main, first[k], second[k])) for k in list(first)[:4]]
+    worlds = ((TRANSITIONS, "motion"), (1, "motion_one"))
+    return out | {"document_part": [{"changes": n} | r for n, name in worlds for r in part_rows(study, name)],
+                  "motion": [{"changes": n} | r for n, name in worlds for r in motion_rows(study, name)]}
+
+
+def wrong_answers(study, pred, n):
+    """What is said about the untouched fact and about the changed one, as (documents, seeds) matrices that add up to one."""
+    arrived, out = np.where(study.rank < n, study.new, -1)[:, None], {}
+    values = np.stack([np.isin(p, r["values"]) for p, r in zip(pred, study.rows)])
+    for label, fact, gold in (("untouched fact", 0 * study.first, study.old), ("changed fact", study.first, study.new)):
+        asked, value = pick(pred, fact), pick(values, fact)
+        right, old = (asked == pick(which, fact)[:, None] for which in (gold, study.old))
+        news = (asked[..., None] == arrived).any(2) & ~right
+        out |= {f"{label}: right": right} | ({f"{label}: its old value": old} if gold is study.new else {}) | {
+            f"{label}: value of another change": news, f"{label}: another value of the document": value & ~old, f"{label}: anything else": ~(right | old | news | value)}
+    return out
+
+
+# ------------------------------------------------------------------------------------------------- task 4: SQuAD
 
 
 class Text(Study):
@@ -481,22 +612,17 @@ def text_tables(study):
             found = pair_scores(study, access, arm, seeds, K0)
             group = Articles([r["article"] for r in study.pairs[access, arm, seeds[0]]])
             out["pairs"].append(name | {"pairs": len(group.index)} | {label: cell(summary(group, v)) for label, v in found.items()})
-    for access in dict.fromkeys(x for x, _ in study.cells):
-        for a, b in PAIRS:
-            seeds = study.seeds((access, a), (access, b)) if {(access, a), (access, b)} <= set(study.cells) else []
-            if not seeds:
-                continue
-            name = {"access": access, "difference": f"{SHORT[a]} − {SHORT[b]}"}
-            for key in ("em", "f1"):
-                for K in budgets:
-                    found = difference(study.main, study.scores(access, a, seeds, K, key), study.scores(access, b, seeds, K, key))
-                    out["contrasts"].append(name | {"score": key.upper(), "K": K} | {"points" if n == "difference" else n.replace("documents", "questions"): v
-                                                                                     for n, v in found.items()})
-            if all((access, arm, s) in study.pairs for arm in (a, b) for s in seeds):
-                first, second = (pair_scores(study, access, arm, seeds, K0) for arm in (a, b))
-                group = Articles([r["article"] for r in study.pairs[access, a, seeds[0]]])
-                out["pair_contrasts"] += [name | {"rate": k} | {"points" if n == "difference" else n.replace("documents", "pairs"): v
-                                                                for n, v in difference(group, first[k], second[k]).items()} for k in first]
+    for access, a, b, seeds in study.matched():
+        name = {"access": access, "difference": f"{SHORT[a]} − {SHORT[b]}"}
+        for key in ("em", "f1"):
+            for K in budgets:
+                found = renamed(difference(study.main, study.scores(access, a, seeds, K, key), study.scores(access, b, seeds, K, key)))
+                out["contrasts"].append(name | {"score": key.upper(), "K": K} | {n.replace("documents", "questions"): v for n, v in found.items()})
+        if all((access, arm, s) in study.pairs for arm in (a, b) for s in seeds):
+            first, second = (pair_scores(study, access, arm, seeds, K0) for arm in (a, b))
+            group = Articles([r["article"] for r in study.pairs[access, a, seeds[0]]])
+            out["pair_contrasts"] += [name | {"rate": k} | {n.replace("documents", "pairs"): v for n, v in renamed(difference(group, first[k], second[k])).items()}
+                                      for k in first]
     return out
 
 
@@ -527,6 +653,14 @@ def write_predictions(study, path):
             at = [study.data[k][0]["budgets"].index(study.cfg["primary_budget"]) for k in keys]
             for i, r in enumerate(study.rows):
                 lines.append([r["id"], r["article"], r["answer_tokens"], *(study.data[k][i]["text"][b] for k, b in zip(keys, at))])
+        elif isinstance(study, Series):
+            lines.append(["document", "load", "world", "changes", "changed_at", "key", "old_value", "current_value", *columns])
+            for i, r in enumerate(study.rows):  # one change, a change at every transition, and five changes to the fact of the last one
+                for world, n, at, facts in (("several", 1, 1, [0, r["turns"][0]]), ("several", TRANSITIONS, -1, range(1 + TRANSITIONS)), ("again", TRANSITIONS, -1, [0, TRANSITIONS])):
+                    for t in facts:
+                        place, new = (r["changed"][t - 1], r["new"][t - 1]) if t else (r["a"], r["values"][r["a"]])
+                        lines.append([r["id"], r["load"], world, n, t or "never", r["keys"][place], r["values"][place], new,
+                                      *(int(study.data[k][f"{world}.pred"][i, at, t]) for k in keys)])
         elif isinstance(study, Static):
             lines.append(["document", "load", "query", "position", "key", "answer", *columns])
             at = [study.budgets(k).index(study.cfg["primary_budget"]) for k in keys]
@@ -642,6 +776,27 @@ def edit_figure(study, tables, path):
     finish(fig, axes, look, [arm for arm in look if any(arm == b and study.seeds((a, b)) for a, b in study.cells)], path)
 
 
+def series_figure(study, tables, path):
+    """One-vector access: three rates by the number of changes, and right answers by the time of the change if every transition brings one."""
+    from analyze_step_decay import new_axes
+
+    look, arms = styles(), [arm for access, arm in study.cells if access == "state" and study.seeds((access, arm))]
+    fig, axes = new_axes(4, (10, 7.4), rows=2)
+    rates = {arm: {n: study.rates(study.several("state", arm, study.seeds(("state", arm)), n), n) for n in CHANGES} for arm in arms}
+    for ax, k, title in zip(axes, ("both right", "kept", "changed"), ("Both facts right, %", "Untouched fact right, %", "Changed fact right, %")):
+        for shift, arm in enumerate(arms):
+            found = [summary(study.main, rates[arm][n][k]) for n in CHANGES]
+            draw(ax, [n + 0.06 * (shift - len(arms) / 2) for n in CHANGES], *([f[k] for f in found] for k in ("mean", "low", "high")), arm, look)
+        ax.set(title=title, xticks=CHANGES, xlabel="Changes in five transitions", ylim=(0, 100))
+    for shift, arm in enumerate(arms):
+        right = study.right(study.several("state", arm, study.seeds(("state", arm)), TRANSITIONS), TRANSITIONS).astype(float)
+        found = [summary(study.main, right[..., t]) for t in range(1 + TRANSITIONS)]
+        draw(axes[3], [t + 0.06 * (shift - len(arms) / 2) for t in range(1 + TRANSITIONS)], *([f[k] for f in found] for k in ("mean", "low", "high")), arm, look)
+    axes[3].set(title="Five changes: facts right by the time of their change, %", xticks=range(1 + TRANSITIONS), xticklabels=["never", *range(1, 1 + TRANSITIONS)],
+                xlabel="Transition of the change", ylim=(0, 100))
+    finish(fig, axes, look, [arm for arm in look if arm in arms], path)
+
+
 def text_figure(study, tables, path):
     """Exact match by slots under every access condition that has slots, and the paired difference to C under state access."""
     from analyze import MUTED
@@ -723,7 +878,7 @@ def overview_figure(split):
 
 TITLES = {"static": "Delayed key-value recall", "static_k2": "Delayed key-value recall, trained with two slots only",
           "static_k6": "Delayed key-value recall, trained with six slots only", "static_long": "Delayed key-value recall, nine epochs",
-          "static_own": "Delayed key-value recall, every arm with its own warm-up", "static_pretrained": "Delayed key-value recall without the shared start (pilot)", "edits": "One fact edited, another one kept", "short_squad": "Short SQuAD",
+          "static_own": "Delayed key-value recall, every arm with its own warm-up", "static_pretrained": "Delayed key-value recall without the shared start (pilot)", "edits": "One fact edited, another one kept", "series": "Several facts changed in a row", "short_squad": "Short SQuAD",
           "short_squad_d2": "Short SQuAD with two distractor sentences", "squad_paragraph": "SQuAD paragraphs"}
 NOTES = {  # table: (heading, how to read it)
     "recall": ("Recall by arm", "Percent of questions answered with the right token, no cue. Mean over the loads {loads}, up to four questions per document, every "
@@ -751,6 +906,17 @@ NOTES = {  # table: (heading, how to read it)
     "controls": ("Control worlds", "Worlds of the same length. The question never says whether its key was edited."),
     "forced": ("The carry changed at test time", "Same weights. The coefficient is forced to 0 (as C) or 1 (as R) at the event alone, where the state before it stays the same, or to 1 at all "
                "steps without an event. Everything after a changed transition is recomputed."),
+    "changes": ("Rates by the number of changes", "Always {K} slots, so five transitions. Every change hits a fact of its own at a transition of its own, and with five changes no transition is "
+                "quiet. Mean over the loads {loads}. Kept: a fact that never changes is right. Changed: one changed fact has its new value. These two facts and this change are the same in every "
+                "row. Old value: the changed fact is answered as before. All facts: the share of the whole document that is right."),
+    "by_time": ("Five changes: right answers by the time of the change", "What changed at transition 5 has passed through no further transition, what changed at transition 1 through four, and "
+                "what never changed through all five. Last column: the same change alone, on the documents where it is the one that every world has."),
+    "time_contrasts": ("Differences by the time of the change, five changes", ""),
+    "again": ("One fact changed again and again", "All changes hit the same fact. Earlier value: any that it had before. Last column: the same last change, but the earlier ones hit other facts."),
+    "again_contrasts": ("Differences if one fact changes again and again", ""),
+    "wrong_answers": ("What the wrong answers are", "Percent of all answers."),
+    "one_update": ("One update that knows nothing about the document", "A test-time intervention with five changes. The update of one transition is replaced by its mean over the documents of the "
+                   "batch. If an update writes only its own change, only that fact is lost and its old value comes back."),
     "scores": ("Scores by arm", "Exact match after SQuAD normalization, best over the references. K is the number of slots before the question. `Run with the rule "
                "of` keeps the trained weights and changes only the carry at test time."),
     "pairs": ("The same question under original and edited evidence, K={K}", ""),
@@ -808,10 +974,11 @@ def main():
     if args.overview:
         overview_figure(args.split[0])
         return
+    parts = {"static": (Static, static_tables, static_figure), "edits": (Edits, edit_tables, edit_figure), "series": (Series, series_tables, series_figure)}
     for name in args.study:
         for split in args.split:
             task = load(ROOT / "configs" / f"recall_{name}.yaml")["task"]
-            kind, tables, figure = {"static": (Static, static_tables, static_figure), "edits": (Edits, edit_tables, edit_figure)}.get(task, (Text, text_tables, text_figure))
+            kind, tables, figure = parts.get(task, (Text, text_tables, text_figure))
             study = kind(name, split)
             if not study.data:
                 print(f"{name}, {split}: no predictions yet")
