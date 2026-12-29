@@ -348,7 +348,10 @@ def main():
     split = parser.parse_args().split
     dialogues = [Benchmark(task, split) for task in (MULTIWOZ, SGD)]
     parts = dialogues + ([Edits()] if split == "test" else [])
-    scores, differences = ([row for rows in lists for row in rows] for lists in zip(*(numbers(p) for p in parts if any(arm == R for arm, _ in p.saved))))
+    found = [numbers(p) for p in parts if any(arm == R for arm, _ in p.saved)]
+    if not found:
+        raise SystemExit(f"No run of Residual Coconut has predictions for {split} yet")
+    scores, differences = ([row for rows in lists for row in rows] for lists in zip(*found))
     runs = run_table(parts)
     out = RESULTS / "recall" / "online_memory" / split
     out.mkdir(parents=True, exist_ok=True)

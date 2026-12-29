@@ -174,10 +174,14 @@ def test_series_by_hand(study, monkeypatch):
 
 
 def test_the_whole_report_names_what_did_not_run(study, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(sys, "argv", ["online_report"])
+    monkeypatch.setattr(data, "HELD_OUT", data.HELD_OUT | {"fresh": 5})
+    data.prepare_fresh(POOLS)
+    with pytest.raises(SystemExit, match="No run of Residual Coconut"):
+        online_report.main()
     save_sgd(study)
     study(MULTIWOZ, R, 17, lambda d, t, s, gold: gold)
     save_series(monkeypatch)
-    monkeypatch.setattr(sys, "argv", ["online_report"])
     online_report.main()
     out = tmp_path / "results" / "recall" / "online_memory" / "test"
     text = (out / "report.md").read_text()
