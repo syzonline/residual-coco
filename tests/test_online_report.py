@@ -28,8 +28,8 @@ def study(small, monkeypatch, tmp_path):  # noqa: F811
         monkeypatch.setattr(online_report, name, value)
     monkeypatch.setattr(analyze, "DRAWS", 300)
     analyze.resampled.cache_clear()
-    for name in (MULTIWOZ, SGD, "series", "series_online"):
-        path = config(name, "series" if "series" in name else name, "[6]", "[]", "[6]")
+    for name in (MULTIWOZ, SGD, "series", "series_online", f"{MULTIWOZ}_6ep", f"{SGD}_6ep", "series_6ep"):
+        path = config(name, "series" if "series" in name else name.removesuffix("_6ep"), "[6]", "[]", "[6]")
         path.write_text(path.read_text().replace("seeds: [17]", "seeds: [17, 29]"))
     data.write_rows(data.FOLDER / SGD / "test.jsonl", talks("test"))
     (data.FOLDER / SGD / "fields.json").write_text(json.dumps(FIELDS | {"train": {"Go_1": SERVICES["Go_1"]}}))
@@ -37,9 +37,9 @@ def study(small, monkeypatch, tmp_path):  # noqa: F811
     data.write_rows(data.FOLDER / MULTIWOZ / "test.jsonl", [{"id": "m", "split": "test", "turns": turns}])
     (data.FOLDER / MULTIWOZ / "fields.json").write_text(json.dumps(dialogue.multiwoz_fields(None)))
 
-    def save(task, arm, seed, answers):
+    def save(task, arm, seed, answers, length=""):
         rows, fields = data.load_rows(task, "test"), dialogue.load_fields(task)["test"]
-        out = runs.folder({"name": f"recall_{task}"}, "state", arm, seed)
+        out = runs.folder({"name": f"recall_{task}{length}"}, "state", arm, seed)
         saved = [{"dialogue": row["id"], "turn": turn["index"], "service": s, "predicted": (found := answers(row["id"], turn["index"], s, {f: v[0] for f, v in gold.items()})),
                   "joint": round(dialogue.score_frame(task, fields[s], gold, found)[0], 6)} for row in rows for turn in row["turns"] for s, gold in turn["frames"].items()]
         data.write_rows(out / "eval" / "test.jsonl", saved)
@@ -134,6 +134,32 @@ def test_changed_answers_are_noticed(study):
     data.write_rows(path, rows)
     with pytest.raises(AssertionError, match="not those of the saved answers"):
         Benchmark(SGD, "test")
+
+
+def test_slot_accuracy_counts_all_thirty_fields(study):
+    study(MULTIWOZ, R, 17, lambda d, t, s, gold: gold)
+    study(MULTIWOZ, C, 17, lambda d, t, s, gold: {"hotel-area": "west", "train-day": "monday"} if t == 2 else gold)  # one wrong, one missing, one too many
+    scores, differences = numbers(Benchmark(MULTIWOZ, "test"))
+    got = {arm: pick(scores, subset="all user turns", score="slot accuracy", arm=arm)["mean"] for arm in ("R", "C")}
+    assert got == {"R": pytest.approx(100), "C": pytest.approx(100 * (1 + 27 / 30) / 2)}
+    assert pick(differences, subset="all user turns", score="slot accuracy", **{"R minus": "C"})["mean"] == pytest.approx(5)
+
+
+def test_each_training_length_has_its_own_runs_and_report(study, monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "argv", ["online_report", "--epochs", "6"])
+    monkeypatch.setattr(data, "HELD_OUT", data.HELD_OUT | {"fresh": 5})
+    data.prepare_fresh(POOLS)
+    study(SGD, R, 17, lambda d, t, s, gold: {})
+    with pytest.raises(SystemExit, match="No run of Residual Coconut"):  # the run of three epochs does not count
+        online_report.main()
+    study(SGD, R, 17, lambda d, t, s, gold: gold, "_6ep")
+    online_report.main()
+    out = tmp_path / "results" / "recall" / "online_memory"
+    text = (out / "six_epochs" / "test" / "report.md").read_text()
+    assert "test sets, 6 epochs" in text and "1 of 30 runs are scored" in text and "(../../DESIGN.md)" in text and not (out / "test").exists()
+    assert [r["score"] for r in csv.DictReader((out / "six_epochs" / "test" / "curves.csv").open())] == ["25.0", "50.0"]
+    folders = {epochs: Edits(epochs).folders for epochs in online_report.LENGTHS}
+    assert {path.parts[-4] for path in folders[6].values()} == {"series_6ep"} and folders[3][C, 17].parts[-4] == "series" and folders[3]["online_rmt", 17].parts[-4] == "series_online"
 
 
 def test_the_decision_rule():

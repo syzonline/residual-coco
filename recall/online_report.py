@@ -2,9 +2,10 @@
 
     python -m recall.online_report --split val        # the two development sets
     python -m recall.online_report                    # the test sets and the new documents of the Series
+    python -m recall.online_report --epochs 6         # the same for the longer training, in results/recall/online_memory/six_epochs/
 
-Writes results/recall/online_memory/<split>/: report.md, every number in scores.csv and differences.csv, a figure, and the predictions of all runs
-with their IDs. Differences are Residual Coconut minus another arm. Intervals come from 10,000 bootstrap draws of whole dialogues, or of documents
+Writes results/recall/online_memory/<split>/: report.md, every number in scores.csv and differences.csv, the development scores by epoch in curves.csv,
+a figure, and the predictions of all runs with their IDs. Differences are Residual Coconut minus another arm. Intervals come from 10,000 bootstrap draws of whole dialogues, or of documents
 within each load, with all arms, seeds and conditions together. Runs that do not exist are listed as missing.
 """
 
@@ -12,6 +13,7 @@ import argparse
 import json
 import lzma
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 
 import numpy as np
@@ -26,6 +28,9 @@ from recall.runs import folder, load
 C, R, RMT, GATED, FIXED = "coconut", "residual", "online_rmt", "gated_blend", "fixed_blend"
 OTHERS = (C, RMT, GATED, FIXED)
 ARMS = (R, *OTHERS)
+LENGTHS = (3, 6)  # epochs of the two trainings of the study
+LOOK = {C: dict(color="#2f86e8", marker="o"), R: dict(color="#ee6a2c", marker="s"), RMT: dict(color="#067a5b", marker="^"),  # any two can be told apart
+        GATED: dict(color="#8c2f8f", marker="D"), FIXED: dict(color="#d6a800", marker="v", linestyle=(0, (4, 2)))}
 SHORT = {R: "R", C: "C", RMT: "RMT-1", GATED: "Gated blend", FIXED: "Fixed blend"}
 LONG = SHORT | {R: "**Residual Coconut (R)**", C: "Coconut (C)", RMT: "Online RMT-1"}
 TITLE = {MULTIWOZ: "MultiWOZ 2.4", SGD: "SGD", "series": "Series"}
@@ -38,6 +43,18 @@ AGES = ((0, 0), (1, 1), (2, 2), (3, 4), (5, 7), (8, 99))
 
 def label(low, high):
     return str(low) if low == high else f"{low}+" if high == 99 else f"{low}-{high}"
+
+
+def config_of(task, epochs=3, arm=None):
+    """The config of a task at one training length. With three epochs, C and R of the Series are the runs of the earlier study."""
+    if task == "series" and epochs == 3 and arm not in (C, R):
+        task = "series_online"
+    return ROOT / "configs" / f"recall_{task}{'' if epochs == 3 else f'_{epochs}ep'}.yaml"
+
+
+def report_folder(epochs=3):
+    folder = RESULTS / "recall" / "online_memory"
+    return folder if epochs == 3 else folder / "six_epochs"
 
 
 # ------------------------------------------------------------------------------------------------------ dialogues
@@ -82,8 +99,8 @@ def sort_answer(answer, accepted, earlier):
 class Benchmark:
     """The frames of one dialogue set, its filled fields, and what every run answered."""
 
-    def __init__(self, task, split):
-        self.task, self.split, cfg = task, split, load(ROOT / "configs" / f"recall_{task}.yaml")
+    def __init__(self, task, split, epochs=3):
+        self.task, self.split, cfg = task, split, load(config_of(task, epochs))
         self.folders = {(arm, seed): folder(cfg, "state", arm, seed) for arm in ARMS for seed in cfg["seeds"]}
         self.saved = {run: read_rows(path) for run, out in self.folders.items() if (path := out / "eval" / f"{split}.jsonl").exists()}
         rows, fields = load_rows(task, split), load_fields(task)
@@ -138,6 +155,12 @@ class Benchmark:
             found = {arm: np.stack([np.bincount(self.at[chosen], column, len(self.frames)) for column in each[chosen].T], 1) / count[:, None] for arm, each in self.field.items()}
         return found, count > 0
 
+    def all_fields(self):
+        """{arm: (frames, seeds)} mean score of all fields of a frame, with and without a value."""
+        asked, active = (np.array([len(f[i]) for f in self.asked])[:, None] for i in (0, 1))
+        filled = {arm: np.stack([np.bincount(self.at, column, len(self.frames)) for column in each.T], 1) for arm, each in self.field.items()}
+        return {arm: (filled[arm] + np.where(asked > active, self.empty[arm] * (asked - active), 0)) / asked for arm in filled}
+
     def measures(self):
         """(subset, score, group, {arm: (units, seeds)}) of everything that is reported."""
         frames = lambda chosen=None: Dialogues(self.dialogue, self.count, chosen)
@@ -147,8 +170,10 @@ class Benchmark:
             yield "seen services", "JGA", frames(self.seen), self.joint
             yield "unseen services", "JGA", frames(~self.seen), self.joint
         filled, some = self.by_frame(KINDS)
-        yield everywhere, "filled fields", frames(some), filled
+        yield everywhere, "filled fields", frames(some), filled  # on SGD the official average goal accuracy
         yield everywhere, "empty fields", frames(~np.isnan(next(iter(self.empty.values()))[:, 0])), self.empty
+        if self.task == MULTIWOZ:
+            yield everywhere, "slot accuracy", frames(), self.all_fields()
         yield "qualifying", "JGA", frames(self.qualifies), self.joint
         for kind in ("kept", "new"):
             yield "qualifying", f"{kind} fields", frames(self.qualifies), self.by_frame([kind])[0]
@@ -175,14 +200,14 @@ class Documents(Loads):
 
 
 class Edits:
-    """The new documents of the Series after five edits, to five facts or to one. C and R are the models of the earlier study."""
+    """The new documents of the Series after five edits, to five facts or to one."""
 
     task, split = "series", "fresh"
 
-    def __init__(self):
+    def __init__(self, epochs=3):
         self.folders, self.saved = {}, {}
         for arm in ARMS:
-            cfg = load(ROOT / "configs" / f"recall_{'series' if arm in (C, R) else 'series_online'}.yaml")
+            cfg = load(config_of("series", epochs, arm))
             for seed in cfg["seeds"]:
                 self.folders[arm, seed] = folder(cfg, "state", arm, seed)
                 if (path := self.folders[arm, seed] / "eval" / "fresh.npz").exists():
@@ -326,6 +351,12 @@ def run_table(parts):
     return out
 
 
+def curves(parts):
+    """The development score and loss after every epoch of every finished run."""
+    return [{"benchmark": TITLE[part.task], "arm": SHORT[arm], "seed": seed, "epoch": e["epoch"], "score": round(100 * e["score"], 4), "nll": round(e["nll"], 6)}
+            for part in parts for (arm, seed), path in part.folders.items() if (path / "selection.json").exists() for e in json.loads((path / "selection.json").read_text())["epochs"]]
+
+
 def write_predictions(part, path):
     """One line per frame or document with the answers of every run."""
     with lzma.open(path, "wt", preset=9) as f:
@@ -344,11 +375,9 @@ def write_predictions(part, path):
 
 def draw(scores, differences, path):
     """Where the lead comes from: single fields by the age of their value, and JGA of R minus every other arm by user turn."""
-    from analyze import BLUE, MUTED, ORANGE
-    from analyze_step_decay import AQUA, LINE, new_axes
+    from analyze import MUTED
+    from analyze_step_decay import LINE, new_axes
 
-    look = {C: dict(color=BLUE, marker="o"), R: dict(color=ORANGE, marker="s"), RMT: dict(color=AQUA, marker="^"), GATED: dict(color="#6a4ce2", marker="D"),
-            FIXED: dict(color="#f2a600", marker="v", linestyle=(0, (4, 2)))}
     panels = ((scores, "arm", ARMS, "value set {} writes ago", AGES, "Filled fields that are right, %", "Writes since the value was set", "fields by the age of their value"),
               (differences, "R minus", OTHERS, "user turn {}", TURNS, "JGA of R minus this arm, points", "User turns so far", "lead of R by user turn"))
     fig, axes = new_axes(4, (10.5, 7.2), rows=2)
@@ -357,15 +386,15 @@ def draw(scores, differences, path):
             found = [pick(rows, benchmark=TITLE[task], subset=words.format(label(*b)), **{key: SHORT[arm]}) for b in bins]
             places = [(i + 0.06 * (shift - len(arms) / 2), r) for i, r in enumerate(found) if r]
             if places:
-                ax.plot([p for p, _ in places], [r["mean"] for _, r in places], **LINE | look[arm])
-                ax.vlines([p for p, _ in places], [r["low"] for _, r in places], [r["high"] for _, r in places], color=look[arm]["color"], linewidth=1, alpha=0.6)
+                ax.plot([p for p, _ in places], [r["mean"] for _, r in places], **LINE | LOOK[arm])
+                ax.vlines([p for p, _ in places], [r["low"] for _, r in places], [r["high"] for _, r in places], color=LOOK[arm]["color"], linewidth=1, alpha=0.6)
         if key == "R minus":
             ax.axhline(0, color=MUTED, linewidth=1)
         ax.set(title=f"{TITLE[task]}: {title}", xticks=range(len(bins)), xticklabels=[label(*b) for b in bins], xlabel=x, ylabel=y)
     from matplotlib.lines import Line2D
 
     order = (C, R, RMT, GATED, FIXED)
-    fig.legend(handles=[Line2D([], [], label=LONG[a].strip("*"), **LINE | look[a]) for a in order], loc="outside lower center", ncols=5, frameon=False, fontsize=9)
+    fig.legend(handles=[Line2D([], [], label=LONG[a].strip("*"), **LINE | LOOK[a]) for a in order], loc="outside lower center", ncols=5, frameon=False, fontsize=9)
     fig.savefig(path, dpi=150)
 
 
@@ -375,20 +404,23 @@ def draw(scores, differences, path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--split", choices=["val", "test"], default="test")
-    split = parser.parse_args().split
-    dialogues = [Benchmark(task, split) for task in (MULTIWOZ, SGD)]
-    parts = dialogues + ([Edits()] if split == "test" else [])
-    found = [numbers(p) for p in parts if any(arm == R for arm, _ in p.saved)]
-    if not found:
+    parser.add_argument("--epochs", type=int, choices=LENGTHS, default=3)
+    args = parser.parse_args()
+    split, epochs = args.split, args.epochs
+    dialogues = [Benchmark(task, split, epochs) for task in (MULTIWOZ, SGD)]
+    parts = dialogues + ([Edits(epochs)] if split == "test" else [])
+    scored = [p for p in parts if any(arm == R for arm, _ in p.saved)]
+    if not scored:
         raise SystemExit(f"No run of Residual Coconut has predictions for {split} yet")
-    scores, differences = ([row for rows in lists for row in rows] for lists in zip(*found))
-    runs = run_table(parts)
-    out = RESULTS / "recall" / "online_memory" / split
+    out = report_folder(epochs) / split
     out.mkdir(parents=True, exist_ok=True)
-    for name, rows in (("scores", scores), ("differences", differences), ("runs", runs)):
+    with ThreadPoolExecutor() as pool:  # the compression runs beside the intervals
+        packed = [pool.submit(write_predictions, part, out / f"predictions_{part.task}.jsonl.xz") for part in parts]
+        scores, differences = ([row for rows in lists for row in rows] for lists in zip(*map(numbers, scored)))
+    [job.result() for job in packed]
+    runs = run_table(parts)
+    for name, rows in (("scores", scores), ("differences", differences), ("runs", runs), ("curves", curves(parts))):
         write_csv(out / f"{name}.csv", [{k: round(v, 4) if isinstance(v, float) else v for k, v in r.items()} for r in rows])
-    for part in parts:
-        write_predictions(part, out / f"predictions_{part.task}.jsonl.xz")
     draw(scores, differences, out / "figure.png")
 
     show = lambda rows: table(rows, list(dict.fromkeys(k for r in rows for k in r)))
@@ -396,9 +428,9 @@ def main():
     series = lambda r: r["benchmark"] == "Series" and "in the document" not in r["subset"]
     missing = [f"{r['benchmark']} {r['arm']} seed {r['seed']}" for r in runs if r["status"] != "scored"]
     sets = "development sets" if split == "val" else "test sets"
-    lines = [f"# Online state tracking with one vector: {sets}", "",
-             f"Built by `python -m recall.online_report --split {split}` from saved predictions. {len(runs) - len(missing)} of {len(runs)} runs are scored. "
-             + (f"Not scored: {', '.join(missing)}. " if missing else "") + "[DESIGN.md](../DESIGN.md) has the task, the arms and the predictions.", "",
+    lines = [f"# Online state tracking with one vector: {sets}" + (f", {epochs} epochs" if epochs != 3 else ""), "",
+             f"Built by `python -m recall.online_report --split {split}{f' --epochs {epochs}' if epochs != 3 else ''}` from saved predictions. {len(runs) - len(missing)} of {len(runs)} runs are scored. "
+             + (f"Not scored: {', '.join(missing)}. " if missing else "") + f"[DESIGN.md]({'../' * (1 + (epochs != 3))}DESIGN.md) has the task, the arms and the predictions.", "",
              "Both benchmarks are used as one-vector streaming adaptations: the model never sees the history again, so the scores cannot be compared with published ones. "
              "All numbers are percentages or percentage points. The first line of a cell is the mean over seeds with its 95% interval over whole dialogues (Series: documents within each load), "
              "the second line has the seeds 17 / 29 / 43. The intervals do not include the variation between seeds.", "",
@@ -406,7 +438,8 @@ def main():
              show(main_table(scores, differences)), "Decision rule of the brief: a consistent advantage needs a gain at every seed and an interval above zero on both benchmarks.", "", show(verdicts(differences)),
              "## Dialogue breakdown", "",
              "Qualifying: the turn keeps a filled field, fills one that never had a value, and changes nothing else. Kept, new and changed fields are averaged within a turn or frame first. "
-             "Filled and empty fields are those with and without a value in the reference.", "", show(wide(scores, "arm", ARMS, breakdown)),
+             "Filled and empty fields are those with and without a value in the reference. The score of the filled fields on SGD is the official average goal accuracy, "
+             "and slot accuracy counts all 30 fields of a MultiWOZ turn.", "", show(wide(scores, "arm", ARMS, breakdown)),
              show(wide(differences, "R minus", OTHERS, breakdown, signed=True)),
              "What a filled field got as an answer, in percent of all such fields. This table was added after the validation results of seed 17. An answer counts as right here if it is one of the accepted "
              "spellings, up to case and spaces, so there is no partial credit. An earlier value is one that the field had before in the same dialogue. The intervals are in the CSV files.", "", show(answer_table(scores)),
@@ -416,7 +449,7 @@ def main():
                   "6,000 new documents with 6, 8 or 16 facts. H × E is the chance that a random untouched and a random changed fact are both right, a different number from the sampled-pair score of the earlier study. "
                   "The fixed pair is one untouched fact and the fact of the last event, which brings the same value in both conditions.", "", show(wide(scores, "arm", ARMS, series)),
                   show(wide(differences, "R minus", OTHERS, series, signed=True))]
-    lines += ["## Runs", "", show(runs), "Files: [scores.csv](scores.csv) and [differences.csv](differences.csv) hold every number, also by user turn, by age, by answer and by load. "
+    lines += ["## Runs", "", show(runs), "Files: [scores.csv](scores.csv) and [differences.csv](differences.csv) hold every number, also by user turn, by age, by answer and by load. [curves.csv](curves.csv) has the development scores by epoch. "
               + ", ".join(f"[predictions_{p.task}.jsonl.xz](predictions_{p.task}.jsonl.xz)" for p in parts) + " hold the answers of every run with the IDs of the release"
               + (". In the Series file, answers are token ids." if split == "test" else "."), ""]
     (out / "report.md").write_text("\n".join(lines))

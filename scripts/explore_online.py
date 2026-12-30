@@ -1,6 +1,7 @@
 """Exploratory numbers of the online study, made after the test. They help to read the result and change no score, setting or decision.
 
     python scripts/explore_online.py      # the saved answers and the trained models of all dialogue runs, about two minutes on one GPU
+    python scripts/explore_online.py --epochs 6      # the same for the longer training, in results/recall/online_memory/six_epochs/
 
 1. How much the main result depends on single training runs: every seed with its own interval, and a t interval over the three seeds. Also for the
    other arms against Coconut.
@@ -10,6 +11,7 @@
 Writes results/recall/online_memory/exploratory.md and exploratory.json.
 """
 
+import argparse
 import json
 import math
 import sys
@@ -23,11 +25,11 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from analyze import table
 from checkpoints import DEVICE, autocast
-from config import RESULTS, ROOT
 from recall.analyze import summary
 from recall.data import load_rows
 from recall.dialogue import DIALOGUES, dialogue_episodes, load_fields, stream_batch
-from recall.online_report import ARMS, C, FIXED, GATED, KINDS, OTHERS, R, RMT, SHORT, TITLE, TURNS, Benchmark, Dialogues, label
+from recall.online_report import (ARMS, C, FIXED, GATED, KINDS, LENGTHS, OTHERS, R, RMT, SHORT, TITLE, TURNS, Benchmark, Dialogues, config_of, label,
+                                  report_folder)
 from recall.runs import load, load_trained
 
 PAIRS = (*((R, arm) for arm in OTHERS), (RMT, C), (GATED, C), (FIXED, C), (GATED, FIXED))
@@ -38,9 +40,9 @@ WRITES, STREAMS = 7, 96  # later writes that are looked at, and validation dialo
 # --------------------------------------------------------------------------------------------- from saved answers
 
 
-def saved_answers(task, split):
+def saved_answers(task, split, epochs):
     """Differences in JGA for single seeds, and fields that got their first value in this turn."""
-    b, found = Benchmark(task, split), {"seeds": [], "new": []}
+    b, found = Benchmark(task, split, epochs), {"seeds": [], "new": []}
     frames, number = Dialogues(b.dialogue, b.count), b.number[b.at]
     for one, other in PAIRS:
         gap = b.joint[one] - b.joint[other]
@@ -74,10 +76,10 @@ def parts(model, method, s, x, z, after, added):
 
 
 @torch.no_grad()
-def shares(task, arm, seed):
+def shares(task, arm, seed, epochs):
     """For each of the first later writes, its share in the vector: the covariance of the new part and the whole over dialogues, summed over the
     coordinates and divided by the variance of the whole. What all dialogues have in common does not count. Also the share 1 - g that a gate keeps."""
-    cfg = load(ROOT / "configs" / f"recall_{task}.yaml", seed)
+    cfg = load(config_of(task, epochs), seed)
     model, tok, method = load_trained(cfg, "state", arm, seed)
     rows = [r for r in load_rows(task, "val") if len(r["turns"]) > WRITES][::3][:STREAMS]
     batch, trace = stream_batch(dialogue_episodes(tok, task, rows, load_fields(task)), model.backbone.marker_ids.tolist(), tok.pad_token_id, DEVICE)[0], []
@@ -106,12 +108,16 @@ def with_interval(v):
 
 
 def main():
-    seeds = load(ROOT / "configs" / f"recall_{DIALOGUES[0]}.yaml")["seeds"]
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--epochs", type=int, choices=LENGTHS, default=3)
+    epochs = parser.parse_args().epochs
+    seeds = load(config_of(DIALOGUES[0], epochs))["seeds"]
     with ProcessPoolExecutor(6, get_context("spawn")) as pool:
-        answers = {(task, split): pool.submit(saved_answers, task, split) for split in ("test", "val") for task in DIALOGUES}
-        models = {(task, arm, seed): pool.submit(shares, task, arm, seed) for task in DIALOGUES for arm in ARMS for seed in seeds}
+        answers = {(task, split): pool.submit(saved_answers, task, split, epochs) for split in ("test", "val") for task in DIALOGUES}
+        models = {(task, arm, seed): pool.submit(shares, task, arm, seed, epochs) for task in DIALOGUES for arm in ARMS for seed in seeds}
         answers, models = ({k: f.result() for k, f in jobs.items()} for jobs in (answers, models))
-    out = RESULTS / "recall" / "online_memory"
+    out = report_folder(epochs)
+    out.mkdir(parents=True, exist_ok=True)
     plain = {" ".join((*k[:-1], str(k[-1]))): v for found in (answers, models) for k, v in found.items()}
     (out / "exploratory.json").write_text(json.dumps(json.loads(json.dumps(plain), parse_float=lambda v: round(float(v), 4)), indent=1) + "\n")
 
@@ -125,8 +131,9 @@ def main():
             | {"left of a vector after these seven": f"{mean(task, 'gated_blend', 'left of a vector after these writes'):.0f}"} for task in DIALOGUES]
     show = lambda rows: table(rows, list(rows[0]))
     (out / "exploratory.md").write_text("\n".join([
-        "# Online state tracking with one vector: exploratory numbers", "",
-        "Built by `python scripts/explore_online.py` after the test scores were known. Nothing here was planned in [DESIGN.md](DESIGN.md), and nothing changes a score or a decision. "
+        "# Online state tracking with one vector: exploratory numbers" + (f", {epochs} epochs" if epochs != 3 else ""), "",
+        ("Built by `python scripts/explore_online.py` after the test scores were known. Nothing here was planned in [DESIGN.md](DESIGN.md), and nothing changes a score or a decision. "
+         if epochs == 3 else f"Built by `python scripts/explore_online.py --epochs {epochs}`. The same numbers as [for three epochs](../exploratory.md). Only the interval over seeds was planned before the runs. ") +
         "[exploratory.json](exploratory.json) has the same numbers for single seeds, and those of the first two tables for the development sets.", "",
         "## How much depends on single training runs", "",
         "JGA on the test sets, one arm minus another, in points. Brackets after a value: 95% interval over whole dialogues for these trained models. "

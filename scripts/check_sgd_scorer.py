@@ -1,7 +1,7 @@
 """Score SGD predictions with the official DSTC8 program and compare the result with ours.
 
     python scripts/check_sgd_scorer.py --split val --made-up                    # invented answers, before any model is trained
-    python scripts/check_sgd_scorer.py --split val --arm residual --seed 17     # saved answers of a finished run
+    python scripts/check_sgd_scorer.py --split val --arm residual --seed 17     # saved answers of a finished run, with --epochs 6 of the longer training
 
 Writes the answers in the official submission format to a temporary folder and calls main() of third_party/schema_guided_dst/evaluate.py, which reads
 the released dialogue and schema files itself. That program needs TensorFlow 1 for flags, file reading and logging only, so a few lines stand in for it.
@@ -24,6 +24,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "third_party")]  # the official program im
 from config import find_asset
 from recall.data import load_rows, read_rows
 from recall.dialogue import RELEASE, SGD, load_fields, score_frame
+from recall.online_report import LENGTHS, config_of
 from recall.runs import folder, load
 
 
@@ -69,6 +70,7 @@ def main():
     parser.add_argument("--made-up", action="store_true")
     parser.add_argument("--arm")
     parser.add_argument("--seed", type=int)
+    parser.add_argument("--epochs", type=int, choices=LENGTHS, default=3)
     parser.add_argument("--dialogues", type=int, help="only the first ones")
     args = parser.parse_args()
     fields, rows = load_fields(SGD), load_rows(SGD, args.split, args.dialogues)
@@ -76,7 +78,7 @@ def main():
         answers, saved = invented(rows, fields[args.split]), {}
     else:
         kept = {row["id"] for row in rows}
-        found = [r for r in read_rows(folder(load(ROOT / "configs/recall_sgd.yaml"), "state", args.arm, args.seed) / "eval" / f"{args.split}.jsonl") if r["dialogue"] in kept]
+        found = [r for r in read_rows(folder(load(config_of(SGD, args.epochs)), "state", args.arm, args.seed) / "eval" / f"{args.split}.jsonl") if r["dialogue"] in kept]
         answers, saved = ({(r["dialogue"], r["turn"], r["service"]): r[key] for r in found} for key in ("predicted", "joint"))
     ours = {(row["id"], turn["index"], service): score_frame(SGD, fields[args.split][service], gold, answers[row["id"], turn["index"], service])[0]
             for row in rows for turn in row["turns"] for service, gold in turn["frames"].items()}

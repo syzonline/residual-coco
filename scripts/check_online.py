@@ -1,6 +1,7 @@
 """The checks that the online study asks for before any test score. They use the released files, the prepared records and the trained models.
 
-    python scripts/check_online.py --seed 17        # writes results/recall/online_memory/checks.json, needs a GPU for about two minutes
+    python scripts/check_online.py --seed 17        # writes checks.json to results/recall/online_memory/, or checks_<seed>.json. About two minutes on a GPU
+    python scripts/check_online.py --seed 17 --epochs 6    # the models of the longer training, in results/recall/online_memory/six_epochs/
 
 alignment   A second parser, which shares no code with recall/dialogue.py, finds the same utterances and states in both releases, and the tokens of the
             writer decode to exactly "User: U_1" and "System: S_(t-1) / User: U_t".
@@ -28,11 +29,12 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from backbone import load_tokenizer
 from checkpoints import DEVICE, autocast
-from config import RESULTS, find_asset, find_model
+from config import find_asset, find_model
 from recall import data, runs
 from recall.dialogue import DIALOGUES, MULTIWOZ, SGD, dialogue_episodes, load_fields, stream_batch
 from recall.evaluate import stream_score
 from recall.model import Method
+from recall.online_report import LENGTHS, config_of, report_folder
 
 ARMS = ("coconut", "residual", "online_rmt", "gated_blend", "fixed_blend")
 one_line = lambda text: " ".join(text.split())
@@ -117,8 +119,8 @@ def replaced_after(rows, t):
                              for i, turn in enumerate(row["turns"])]} for j, row in enumerate(rows)]
 
 
-def model_checks(task, seed, tok, t=4, dialogues=64):
-    cfg, fields, report = runs.load(ROOT / f"configs/recall_{task}.yaml", seed), load_fields(task), {}
+def model_checks(task, seed, epochs, tok, t=4, dialogues=64):
+    cfg, fields, report = runs.load(config_of(task, epochs), seed), load_fields(task), {}
     rows = sorted(data.load_rows(task, "val"), key=lambda row: -max(len(turn["frames"]) for turn in row["turns"]))[:dialogues]  # those with two services at once first
     groups, changed = (dialogue_episodes(tok, task, r, fields) for r in (rows, replaced_after(rows, t)))
     turns = sum(len(row["turns"]) for row in rows)
@@ -143,11 +145,11 @@ def model_checks(task, seed, tok, t=4, dialogues=64):
             "changed_after_turn": t, "arms": report}
 
 
-def multiwoz_scores(seed, gold):
+def multiwoz_scores(seed, epochs, gold):
     """Joint goal accuracy from the saved answers and the released annotation: all 30 values at once, as a set of pairs."""
     out = {}
     for arm in ARMS:
-        saved = data.read_rows(runs.folder(runs.load(ROOT / f"configs/recall_{MULTIWOZ}.yaml"), "state", arm, seed) / "eval" / "val.jsonl")
+        saved = data.read_rows(runs.folder(runs.load(config_of(MULTIWOZ, epochs)), "state", arm, seed) / "eval" / "val.jsonl")
         right = []
         for row in saved:
             state = next(state for i, _, _, state, _ in gold[row["dialogue"]] if i == row["turn"])
@@ -157,10 +159,10 @@ def multiwoz_scores(seed, gold):
     return out
 
 
-def scored_again(task, seed):
+def scored_again(task, seed, epochs):
     out = {}
     for arm in ARMS:
-        run = runs.folder(runs.load(ROOT / f"configs/recall_{task}.yaml"), "state", arm, seed)
+        run = runs.folder(runs.load(config_of(task, epochs)), "state", arm, seed)
         chosen, counts = json.loads((run / "selection.json").read_text())["selected"], json.loads((run / "eval" / "val_counts.json").read_text())
         found = stream_score(data.read_rows(run / "eval" / "val.jsonl"), counts)
         loss = found["nll"] - chosen["nll"]
@@ -185,21 +187,23 @@ def series_pairs():
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--seed", type=int, default=17)
-    seed, tok, report = parser.parse_args().seed, load_tokenizer(find_model("gpt2")), {}
+    parser.add_argument("--epochs", type=int, choices=LENGTHS, default=3)
+    args = parser.parse_args()
+    seed, epochs, tok, report = args.seed, args.epochs, load_tokenizer(find_model("gpt2")), {}
     with ThreadPoolExecutor(len(ARMS)) as pool:  # the official program in processes of its own
-        official = {arm: pool.submit(subprocess.run, [sys.executable, ROOT / "scripts/check_sgd_scorer.py", "--split", "val", "--arm", arm, "--seed", str(seed)],
+        official = {arm: pool.submit(subprocess.run, [sys.executable, ROOT / "scripts/check_sgd_scorer.py", "--split", "val", "--arm", arm, "--seed", str(seed), "--epochs", str(epochs)],
                                      capture_output=True, text=True) for arm in ARMS}
         report["alignment"] = {task: alignment(task, tok) for task in DIALOGUES}
-        report["leakage_and_writes_and_blends"] = {task: model_checks(task, seed, tok) for task in DIALOGUES}
-        report["scorers"] = {"multiwoz24_second_implementation": multiwoz_scores(seed, released(MULTIWOZ)["val"])}
+        report["leakage_and_writes_and_blends"] = {task: model_checks(task, seed, epochs, tok) for task in DIALOGUES}
+        report["scorers"] = {"multiwoz24_second_implementation": multiwoz_scores(seed, epochs, released(MULTIWOZ)["val"])}
         for arm, done in ((arm, job.result()) for arm, job in official.items()):
             assert done.returncode == 0, done.stderr[-2000:]
             report["scorers"][f"sgd_official_{arm}"] = json.loads(done.stdout)
-    report["selection"] = {task: scored_again(task, seed) for task in DIALOGUES}
+    report["selection"] = {task: scored_again(task, seed, epochs) for task in DIALOGUES}
     report["pairs"] = series_pairs()
-    out = RESULTS / "recall" / "online_memory" / "checks.json"
+    out = report_folder(epochs) / f"checks{'' if seed == 17 else f'_{seed}'}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps({"seed": seed, "all_passed": True} | report, indent=2) + "\n")
+    out.write_text(json.dumps({"seed": seed} | ({"epochs": epochs} if epochs != 3 else {}) | {"all_passed": True} | report, indent=2) + "\n")
     print(out.read_text())
 
 

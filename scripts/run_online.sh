@@ -59,7 +59,7 @@ case ${1:-} in
     [ -e "${RC_WORKSPACE:-workspace}/records/recall/series/test.jsonl" ] || python -m recall.data
     python -m recall.data fresh ;;
   train) for seed in $SEEDS; do for study in $STUDIES; do cells "$study" arms | train_cells "$study" "$seed"; done; done | python scripts/pool.py ;;
-  check) python scripts/check_online.py ;;
+  check) for seed in $SEEDS; do python scripts/check_online.py --seed $seed --epochs $EPOCHS; done ;;
   test)
     unfinished=$(for seed in $SEEDS; do online | while read -r study access arm; do
       [ -e "$runs/$study/$access/$arm/seed$seed/selection.json" ] || echo "$study $access $arm seed $seed"; done; done)
@@ -67,6 +67,6 @@ case ${1:-} in
     for seed in $SEEDS; do online | while read -r study access arm; do
       case $study in series*) split=fresh ;; *) split=test ;; esac
       echo "$access $arm" | score "$study" "$seed" $split; done; done | python scripts/pool.py ;;
-  report) python -m recall.online_report ;;
+  report) python -m recall.online_report --epochs $EPOCHS ;;
   *) sed -n '2,13p' "$0"; exit 1 ;;
 esac

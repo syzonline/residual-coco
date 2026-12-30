@@ -516,7 +516,7 @@ def test_the_state_for_resuming_can_live_on_another_disk(small, monkeypatch, tmp
 
 
 def test_a_longer_run_repeats_the_shorter_one_and_keeps_its_last_state(small, monkeypatch, tmp_path):
-    """The learning rate is constant after a warm-up of the same number of updates, so a run of six epochs contains the one of three."""
+    """The learning rate is constant after a warm-up of the same number of updates. On a GPU this holds up to rounding, see the design of the online study."""
     run, config = small
     short, long = (config(name, "edits", "[6]", "[]", "[4]") for name in ("short", "long"))
     long.write_text(long.read_text().replace("epochs: 2", "epochs: 4").replace("warmup_frac: 0.05", "warmup_frac: 0.025") + "keep_state: true\n")
