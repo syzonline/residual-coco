@@ -78,10 +78,14 @@ def interval(low, high):
     return rf"{{\footnotesize $[{low:.1f}, {high:.1f}]$}}"
 
 
+def clear(row):
+    """All seeds have the same sign and the interval is without zero."""
+    return (row["low"] > 0 or row["high"] < 0) and abs(np.sign(by_seed(row)).sum()) == len(by_seed(row))
+
+
 def lead_cell(row):
-    """Mean with its interval. A star marks a sign that all seeds share and an interval without zero."""
-    clear = (row["low"] > 0 or row["high"] < 0) and abs(np.sign(by_seed(row)).sum()) == len(by_seed(row))
-    return f"{number(row['mean'], True)}{'$^*$' if clear else ''} {interval(row['low'], row['high'])}"
+    """Mean with its interval, and a star if the difference is clear."""
+    return f"{number(row['mean'], True)}{'$^*$' if clear(row) else ''} {interval(row['low'], row['high'])}"
 
 
 def tabular(align, head, *blocks):
@@ -183,6 +187,36 @@ def answers_table(n):
                     block.append([words, *(number(n.score(task, f"answers to {kind} fields", answer, arm)["mean"]) for arm in ARMS)])
         blocks.append(block)
     return tabular("lccccc", [SCORES_HEAD[0][:-1]], *blocks)
+
+
+def outcome(row, expected, before=None):
+    """What became of a predicted sign. before: the lead with three epochs, if a smaller one was predicted."""
+    if not expected:
+        return "open"
+    if row["mean"] * expected < 0:
+        return "no, the opposite" if clear(row) else "no"
+    if not clear(row):
+        return "not clear"
+    return "yes" if before is None or abs(row["mean"]) < abs(before["mean"]) else "yes, but not by less"
+
+
+def predictions_table(numbers):
+    """The predictions of "Longer training" in DESIGN.md. They were written before the first run with six epochs."""
+    jga, five, one = "JGA", ("five facts", "H × E"), ("one fact, five times", "last event's fact")
+    kept, changed = ("qualifying", "kept fields"), ("a value changes", "changed fields")
+    wanted = [(1, MULTIWOZ, jga, C, 1, True), (2, SGD, jga, C, 0, False), (3, MULTIWOZ, jga, RMT, 1, True), (3, SGD, jga, RMT, 0, False), (4, MULTIWOZ, jga, GATED, -1, False),
+              (4, SGD, jga, GATED, -1, False), (5, MULTIWOZ, jga, FIXED, 1, False), (5, SGD, jga, FIXED, -1, False), (6, MULTIWOZ, kept, C, 1, False), (6, SGD, kept, C, 1, False),
+              (7, MULTIWOZ, changed, C, -1, False), (7, SGD, changed, C, -1, False), (8, SERIES, five, C, 1, False), (8, SERIES, five, RMT, 1, False), (8, SERIES, five, FIXED, 1, False),
+              (8, SERIES, five, GATED, 0, False), (9, SERIES, one, C, -1, False), (9, SERIES, one, RMT, -1, False)]
+    words = {kept: "kept fields", changed: "changed fields", five: r"five facts, $H\!\times\!E$", one: "last of five values"}
+    block, last = [], None
+    for i, task, what, arm, expected, by_less in wanted:
+        subset, score = (whole(task), jga) if what == jga else what
+        row, before = (numbers[e].lead(task, subset, score, arm) for e in (MAIN, SHORTER))
+        block.append([str(i) if i != last else "", f"{TITLE[task]}, {words.get(what, jga)}", NAME[arm], {1: "higher", -1: "lower", 0: "open"}[expected] + (", by less" if by_less else ""),
+                      lead_cell(before), lead_cell(row), outcome(row, expected, before if by_less else None)])
+        last = i
+    return tabular("rllllll", [["", "Score", "Residual against", "Prediction", "Three epochs", "Six epochs", "Holds?"]], block)
 
 
 def cost_table(numbers):
@@ -328,7 +362,7 @@ def main():
         folder.mkdir(parents=True, exist_ok=True)
     main_ = numbers[MAIN]
     for name, text in (("main", main_table(numbers)), ("breakdown", breakdown_table(main_)), ("series", series_table(main_)), ("secondary", secondary_table(main_)),
-                       ("seeds", seeds_table(numbers)), ("answers", answers_table(main_)), ("cost", cost_table(numbers))):
+                       ("seeds", seeds_table(numbers)), ("answers", answers_table(main_)), ("predictions", predictions_table(numbers)), ("cost", cost_table(numbers))):
         (tables / f"{name}.tex").write_text(f"% Built by python -m recall.online_paper. Do not edit.\n{text}")
     curve_figure(figures)
     age_figure(main_, figures)

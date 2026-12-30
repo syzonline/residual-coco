@@ -35,6 +35,13 @@ def test_a_star_needs_all_seeds_and_an_interval_without_zero(found, star):
     assert ("$^*$" in paper.lead_cell(found)) == star
 
 
+def test_a_prediction_holds_only_with_its_sign_at_every_seed():
+    lead, unclear = row(2, 1, 3, 1, 2, 3), row(2, 1, 3, -1, 2, 5)
+    assert [paper.outcome(lead, sign) for sign in (1, 0, -1)] == ["yes", "open", "no, the opposite"]
+    assert (paper.outcome(unclear, 1), paper.outcome(unclear, -1)) == ("not clear", "no")
+    assert [paper.outcome(lead, 1, before=row(mean, 0, 0)) for mean in (3, 1.5)] == ["yes", "yes, but not by less"]
+
+
 def test_the_interval_over_seeds_is_the_t_interval():
     low, high = paper.over_seeds(row(0, 0, 0, 2.6587, 2.4145, 4.2051))
     assert (round(low, 3), round(high, 3)) == (0.681, 5.505)
@@ -43,7 +50,8 @@ def test_the_interval_over_seeds_is_the_t_interval():
 def test_every_table_is_complete_and_the_best_score_of_a_row_is_bold():
     n = Stand_in()
     numbers = dict.fromkeys(LENGTHS, n)
-    for text in (paper.main_table(numbers), paper.breakdown_table(n), paper.series_table(n), paper.secondary_table(n), paper.seeds_table(numbers), paper.answers_table(n), paper.cost_table(numbers)):
+    for text in (paper.main_table(numbers), paper.breakdown_table(n), paper.series_table(n), paper.secondary_table(n), paper.seeds_table(numbers), paper.answers_table(n), paper.predictions_table(numbers),
+                 paper.cost_table(numbers)):
         columns = len(re.sub(r"@\{[^}]*\}", "", re.match(r"\\begin\{tabular\}\{((?:@\{[^}]*\}|\w)+)\}", text)[1]))
         lines = [line for line in text.splitlines() if line.endswith(r"\\")]
         for line in lines:

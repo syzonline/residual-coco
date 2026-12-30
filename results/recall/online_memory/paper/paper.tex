@@ -1,0 +1,323 @@
+% Build: python -m recall.online_paper (tables and figures), then pdflatex, bibtex, pdflatex, pdflatex.
+\documentclass[10pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{times,microtype,amsmath,amssymb,booktabs,graphicx,caption,xcolor,tikz}
+\usepackage[round]{natbib}
+\usepackage[colorlinks,allcolors=blue!50!black]{hyperref}
+\usetikzlibrary{arrows.meta,positioning}
+\captionsetup{font=small,labelfont=bf}
+\renewcommand{\ttdefault}{cmtt}  % needs no font beyond a basic TeX installation
+\newcommand{\pending}[1]{\textcolor{red}{\textbf{[pending: #1]}}}  % none may be left in the final version
+\newcommand{\given}{\,|\,}
+\newcommand{\N}{\mathrm{N}}
+
+\title{Keep or Replace? Residual Coconut and Other Update Rules\\for a One-Vector Dialogue Memory}
+\author{Anonymous}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Coconut lets a language model reason without words by feeding its last hidden state back as the next input. As long as the text itself stays readable, whatever this state loses can be looked up again. We study the opposite case. One vector of 768 numbers is all that is kept of a dialogue. It is updated once per user turn, and every field of the dialogue state is read from it. We compare five update rules that differ only in what happens to the old vector. Coconut replaces it with the output of the network. Residual Coconut adds what the network computes to the old raw state. A one-vector Recurrent Memory Transformer shows it to the network twice, and two blends mix old and new with a fixed or a learned weight. All rules are trained with the same recipe on MultiWOZ~2.4, on SGD and on a controlled editing task, with GPT-2 small and three seeds each. \pending{main results and conclusion}
+\end{abstract}
+
+\section{Introduction}
+
+Coconut \citep{hao2025coconut} lets a language model reason in its hidden space. The last hidden state of one step becomes the input embedding of the next, so every step writes the state anew. In the usual setting this is harmless. The question and all earlier states stay in the key-value cache, and a later step can attend to them again.
+
+A system that runs for a long time cannot keep everything. If the cache is dropped and only the state survives, whatever an update loses is gone, and the update rule decides what the model remembers. Dialogue state tracking is a natural test for this. The user of a booking system gives constraints over many turns, and most of them stay valid. A user turn in the test set of MultiWOZ~2.4 \citep{ye2022multiwoz24} has 5.7 filled fields on average, and only 1.1 of them are new. A memory has to keep the old values, write the new ones, and replace the few that change.
+
+We study the smallest such memory: one vector of the width of the model. It is updated once per user turn, with no cache, no dialogue history and no text of earlier answers. All fields of the dialogue state are then read from this vector alone (Figure~\ref{fig:stream}). In this setting we compare Coconut with \emph{Residual Coconut}, which adds what the network computes in a step to the old raw state, in the way a residual connection adds the output of a layer to its input \citep{he2016resnet}. The rule has no parameters. We also compare it with three other ways to update one vector: a recurrent memory token \citep{bulatov2022rmt}, a learned gate, and a plain average. Everything else is the same for all five rules, from the pretrained weights and the order of the training examples to the reader and the choice of the training epoch.
+
+\pending{findings in three or four sentences}
+
+\paragraph{Contributions.}
+\begin{itemize}\setlength\itemsep{1pt}
+\item A protocol that turns two public benchmarks for dialogue state tracking into tests of a one-vector streaming memory, with their official splits and scores.
+\item A controlled comparison of five update rules, with three seeds, paired intervals over whole dialogues, two training lengths, and predictions that were written down before the runs.
+\item An analysis of what each rule loses. We separate values that must be kept, written or replaced, follow them by age, and isolate the same effects in a task where nothing is ever repeated.
+\end{itemize}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\footnotesize, >={Stealth[length=5pt]},
+  said/.style={draw=black!25, fill=black!4, rounded corners=2pt, align=left, text width=3.75cm, inner sep=4pt, minimum height=1.35cm},
+  net/.style={draw, rounded corners=3pt, minimum width=1.7cm, minimum height=0.62cm, fill=white},
+  vec/.style={draw=black!70, fill=orange!35, minimum width=0.26cm, minimum height=0.82cm, inner sep=0pt},
+  ask/.style={align=left, text width=3.3cm, inner sep=2pt}]
+\foreach \k/\text in {0/{User: I need a cheap hotel in the east.}, 1/{System: The Allenbell is cheap. Book it?\\ User: Yes, for two nights.}, 2/{System: Done. Anything else?\\ User: Make it three nights, please.}} {
+  \node[said] (t\k) at (4.75*\k, 0) {\text};
+  \node[net] (w\k) at (4.75*\k, -1.45) {write};
+  \draw[->] (t\k) -- (w\k);
+}
+\foreach \k in {0,1,2} { \node[vec] (v\k) at (4.75*\k+1.85, -1.45) {}; \draw[->] (w\k) -- (v\k); }
+\draw[->] (v0) -- (w1); \draw[->] (v1) -- (w2); \draw[->, dashed] (v2) -- ++(0.85,0);
+\node[ask] (r0) at (4.75*0+1.25, -2.85) {hotel: area $\to$ east\\ hotel: booking stay $\to$ none};
+\node[ask] (r1) at (4.75*1+1.25, -2.85) {hotel: area $\to$ east\\ hotel: booking stay $\to$ 2};
+\node[ask] (r2) at (4.75*2+1.25, -2.85) {hotel: area $\to$ east\\ hotel: booking stay $\to$ 3};
+\foreach \k in {0,1,2} { \draw[->] (v\k) -- (v\k |- r\k.north); }
+\end{tikzpicture}
+\caption{The setting, with an invented dialogue. Each write reads the new text and the one stored vector (orange) and produces the next vector. Every field is read from this vector alone. The area has to be kept over all writes, the length of the stay has to be written and then replaced.}
+\label{fig:stream}
+\end{figure}
+
+\section{Related work}
+
+\paragraph{Continuous latent reasoning.} Coconut \citep{hao2025coconut} is one of a growing family of methods that reason in hidden states \citep{zhu2025survey}, among them self-distillation into continuous thoughts \citep{shen2025codi} and reinforcement learning with explicit switches into a latent mode \citep{yang2026switch}. Two papers change how the latent state is updated. \citet{wang2026refinement} mix each new state with the previous one at inference time, with a fixed weight and without training. Our fixed blend has the same form, but the model is trained with it. \citet{farhan2026agclr} start from the same observation as we do, that Coconut overwrites earlier intermediate results. They add a second, persistent stream with learned read, write and forget gates next to the latent state, and report gains on three reasoning benchmarks with GPT-2 and one seed. In both papers the question stays readable. In our setting the state is the only access to the past, there is no second stream, and rules without parameters are compared with a learned one under the same training.
+
+\paragraph{Recurrent memory and compression.} The Recurrent Memory Transformer passes memory tokens from segment to segment \citep{bulatov2022rmt}. Other models carry compressed activations \citep{rae2020compressive} or recurrent state vectors \citep{hutchins2022block, wu2020memformer} over long texts, and recent ones gate the update of a memory bank \citep{kang2025lm2, xu2026gmemllm}. A related line of work compresses a text once into a few vectors \citep{mu2023gist, chevalier2023adapting, ge2024icae}. \citet{takashiro2026fastslow} keep a latent state over a stream of observations and test it on much longer streams. We take the smallest case, one vector, and vary nothing but its update.
+
+\paragraph{Residual and gated recurrence.} How a recurrent state should keep and replace information is an old question. LSTM and GRU cells answer it with learned gates \citep{hochreiter1997lstm, cho2014gru}. Highway networks brought gates to the depth of a network \citep{srivastava2015highway}, and residual networks removed them again \citep{he2016resnet}. We ask the same question for a pretrained transformer that is applied again and again to its own output.
+
+\paragraph{Dialogue state tracking.} TRADE generates the value of every field from the dialogue history \citep{wu2019trade}. SOM-DST stores the state as text and decides for each field whether to keep or overwrite it \citep{kim2020somdst}. SimpleTOD treats the whole task as language modeling \citep{hosseiniasl2020simpletod}. These systems read the history or their own last prediction. We know of no published result with a single vector as the only memory.
+
+\section{One vector as the memory of a dialogue}
+
+\subsection{Writer and reader}
+
+A dialogue alternates between user utterances $U_t$ and system utterances $S_t$. At user turn $t$ the writer receives the text $e_t$, which is ``\texttt{System:}~$S_{t-1}$ \texttt{User:}~$U_t$'', and the stored vector as one more input embedding behind it. It is one forward pass of the language model that starts with an empty cache and position zero. The output at the last position gives the next stored vector. At the first turn there is no vector yet, and a marker token stands in its place. The reply $S_t$ is not seen before the write of turn $t+1$. Labels, dialogue acts, service names and questions never reach the writer.
+
+The reader is a separate forward pass of the same model. It receives the vector, a second marker and a question such as ``\texttt{hotel:\ price range Answer:}'', and generates the value or the word \texttt{none}. All fields are read from the same vector, independently of each other. Answers never change the memory and are never shown to the writer.
+
+\subsection{Five update rules}
+\label{sec:rules}
+
+Let $\N$ be the final layer normalization of the model and $s_t$ the raw state, the output of the last block before $\N$. The vector that enters the next pass is $x_t=\N(s_t)$, and $z_t$ is the raw output of this pass at its last position. GPT-2 adds the output of every block to its input. Therefore
+\begin{equation}
+z_t = x_t + p_t + \Delta_t ,
+\label{eq:stream}
+\end{equation}
+where $p_t$ is the embedding of the last position and $\Delta_t$ is the sum of everything that the blocks add. The rules are:
+\begin{align}
+\text{Coconut:} && s_{t+1} &= z_t \;=\; \N(s_t) + p_t + \Delta_t \label{eq:c}\\
+\text{Residual Coconut:} && s_{t+1} &= s_t + (z_t - x_t - p_t) \;=\; s_t + \Delta_t \label{eq:r}\\
+\text{RMT-1:} && s_{t+1} &= z'_t, \quad \text{the output for the input } [x_t, e_{t+1}, x_t] \label{eq:rmt}\\
+\text{Fixed blend:} && u_{t+1} &= \tfrac12\, u_t + \tfrac12\, \N(z_t) \label{eq:fixed}\\
+\text{Gated blend:} && u_{t+1} &= (1-g_t)\odot u_t + g_t \odot \N(z_t), \quad g_t = \sigma\!\left(W[u_t;\N(z_t)]+b\right) \label{eq:gate}
+\end{align}
+The first three store the raw state $s$ and use $\N(s)$ as the input of the next write and of the reader. The blends store the normalized vector $u$, with $u_1=\N(s_1)$, and use it as it is.
+
+Equations~\ref{eq:c} and~\ref{eq:r} show that Coconut, too, carries its old state along the residual stream of the network. What differs is the scale. Coconut normalizes the state before every sum, so the old content is brought back to the same size at each write and loses weight with every update. Residual Coconut leaves it as it is:
+\begin{equation}
+s_t = s_1 + \sum_{i=1}^{t-1} \Delta_i .
+\label{eq:sum}
+\end{equation}
+Every update stays in the memory with full weight. This protects what was written early, but nothing can be removed except by adding its opposite. In the fixed blend the share of an old vector halves at every write. The gated blend learns for each coordinate how much of it stays.
+
+RMT-1 is the Recurrent Memory Transformer with one memory token that is read in front of the new text and written behind it. It costs one more input token per write. The gate adds 1,180,416 parameters, about 1\% of the model. It starts at $W=0$ and $b=0$, so the gated blend begins as the fixed one. With $g_t=1$ both blends are Coconut. The other rules have no parameters of their own.
+
+\subsection{Training}
+
+Every user turn of every dialogue is one training example: the dialogue up to this turn is written into the vector, and all fields of the turn are asked. The loss is the cross-entropy of the answer tokens, including the end-of-text token. For a batch of examples $i$ with question sets $Q_i$ it is
+\begin{equation}
+\mathcal{L} = \frac{\sum_i \frac{1}{|Q_i|} \sum_{q\in Q_i} \sum_{j} -\log p(a_{qj}\given a_{q,<j}, q, s)}{\sum_i \frac{1}{|Q_i|} \sum_{q\in Q_i} |a_q|} ,
+\end{equation}
+where $a_q$ is the reference answer and $s$ the vector after the last write of example $i$. The gradient flows back through all writes of the example.
+
+\section{Experimental setup}
+
+\subsection{Dialogue benchmarks}
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+ & MultiWOZ 2.4 & SGD \\
+\midrule
+Dialogues, train / dev / test & 8,438 / 1,000 / 1,000 & 16,142 / 2,482 / 4,201 \\
+User turns, one write each & 56,778 / 7,374 / 7,372 & 164,982 / 24,363 / 42,297 \\
+Scored turns or frames & 56,778 / 7,374 / 7,372 & 175,780 / 26,077 / 46,116 \\
+Questions & 1,703,340 / 221,220 / 221,160 & 1,098,615 / 151,724 / 267,684 \\
+Most user turns of a dialogue & 22 / 17 / 18 & 25 / 29 / 25 \\
+Score of the answer \texttt{none} everywhere, \% & 4.3 / 1.3 / 1.5 & 5.9 / 6.9 / 7.8 \\
+\midrule
+\emph{Test set, filled fields that} & & \\
+\quad keep their value & 33,764 & 113,817 \\
+\quad get a value for the first time & 8,078 & 32,788 \\
+\quad change their value & 459 & 2,471 \\
+\bottomrule
+\end{tabular}
+\caption{The two dialogue benchmarks as streams of writes.}
+\label{tab:data}
+\end{table}
+
+We use MultiWOZ~2.4 \citep{budzianowski2018multiwoz, ye2022multiwoz24} and the Schema-Guided Dialogue dataset (SGD) of the DSTC8 challenge \citep{rastogi2020sgd, rastogi2020dstc8} with their official splits (Table~\ref{tab:data}). In MultiWOZ all 30 fields of five domains are asked at every user turn. In SGD the questions cover all slots of every service in the turn, and three of four test frames belong to services that are not in the training data. The main score of both is \emph{joint goal accuracy} (JGA). A turn of MultiWOZ counts as right only if all 30 fields are right, including those without a value. For SGD we use the official scorer, which averages over user frames and gives partial credit for nearly right free-text values.
+
+Both are used as \emph{one-vector streaming adaptations}. The model never sees the history, so its scores cannot be compared with those of published trackers. Appendix~\ref{app:published} quotes a few of them for orientation.
+
+\paragraph{Keeping, writing and replacing.} To see where a score comes from we look at turns that keep at least one filled field, fill at least one that never had a value, and change nothing else. In these turns kept and new fields are scored separately. Fields whose value changes are scored wherever they occur. We also follow each value by its age, the number of writes since it was set.
+
+\subsection{A controlled task without reminders}
+
+In a real dialogue a value that must be kept may be mentioned again. The \emph{Series} task excludes this. A document lists 6, 8 or 16 random key-value facts and is read once. Five writes follow, and each one gives one fact a new value. There are two versions of every test document with the same final event. In the first, five different facts change. We report the accuracy on untouched facts ($H$), on changed facts ($E$), and their product per document, $H\!\times\!E$, which is the chance that a random untouched and a random changed fact are both right. In the second, one fact changes five times, and we ask for its last value. All 6,000 test documents are new. The models are trained on 100,000 documents with one, two, three or five changes. In one of four documents with several changes, all of them hit the same fact.
+
+In earlier trials, models that started from the pretrained weights did not learn within this budget which value belongs to which key. All rules therefore start from the same weights, which were trained before with a single write, where all five are the same model. An untrained update of Residual Coconut preserves more of this start than one of Coconut, so the task compares the rules from this start and not in general.
+
+\subsection{Recipe}
+
+All weights of GPT-2 small \citep{radford2019gpt2} are trained for six epochs with AdamW \citep{loshchilov2019adamw}, 64 examples per update, a learning rate of $10^{-4}$ that is constant after a short warm-up, weight decay 0.01, and gradients clipped at norm 1. Seeds 17, 29 and 43 fix the order of the examples. After every epoch the full development set is scored, and the epoch with the best JGA is kept (for Series, the best share of documents in which a changed and an untouched fact are both right). Nothing was tuned for a single rule. Appendix~\ref{app:details} has the details.
+
+\subsection{Statistics and what was fixed in advance}
+
+We report differences between Residual Coconut and each other rule, paired by dialogue. The 95\% intervals come from 10,000 bootstrap samples of whole dialogues \citep{koehn2004bootstrap, dror2018significance}, or of documents within each size for Series. All rules and seeds of a dialogue stay together. These intervals hold for the trained models. How much the result depends on the training run is shown by the three seeds and by a $t$ interval over them (Appendix~\ref{app:seeds}).
+
+The comparison, its scores and its decision rule were fixed before the first run. We call an advantage \emph{consistent} if it holds on both dialogue benchmarks at every seed and both intervals exclude zero. The study was first run with three epochs. All dialogue models were then best after their last epoch, so we trained every model again for six. Before these runs we wrote down that their test scores would be the main result, whatever they are, together with nine predictions (Appendix~\ref{app:predictions}). The test sets have therefore been scored twice, once for each training length. No setting, epoch or rule was chosen with a test score.
+
+\section{Results}
+
+\subsection{Joint goal accuracy}
+
+\begin{table}[t]
+\centering\small
+\input{tables/main}
+\caption{Joint goal accuracy on the complete test sets in percent, mean of three seeds, and the difference between Residual Coconut and each other rule in points with its 95\% interval over dialogues. $^*$ All three seeds have the same sign and the interval excludes zero. Six epochs are the main result, three epochs the shorter training.}
+\label{tab:main}
+\end{table}
+
+\pending{text on the main table}
+
+\subsection{What each rule keeps, writes and replaces}
+
+\begin{table}[t]
+\centering\small
+\input{tables/breakdown}
+\caption{Where the scores come from (six epochs, percent right). Kept and new fields are scored in turns that keep a filled field, fill a new one and change nothing else, changed fields in all turns. Each score is averaged within a turn first. The best mean of a row is bold, and the star is as in Table~\ref{tab:main}.}
+\label{tab:breakdown}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/age}
+\caption{Top: filled fields that are right, by the number of writes since their value was set. Bottom: lead of Residual Coconut over each other rule in joint goal accuracy, by user turn. Six epochs, mean of three seeds, bars are 95\% intervals over dialogues.}
+\label{fig:age}
+\end{figure}
+
+\pending{text on the breakdown and Figure~\ref{fig:age}}
+
+\subsection{The same trade-off without reminders}
+
+\begin{table}[t]
+\centering\small
+\input{tables/series}
+\caption{Series, 6,000 new documents, percent right (six epochs). The last event is the same in both versions of a document. The untouched fact in the last rows is the same one in both versions.}
+\label{tab:series}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/tradeoff}
+\caption{Keeping against replacing. Large marks are means, small ones single seeds. Up and to the right is better. In the dialogues the axes are the kept and the changed fields of Table~\ref{tab:breakdown}, in Series the untouched facts after five changes to other facts and the last of five values of one fact.}
+\label{fig:tradeoff}
+\end{figure}
+
+\pending{text on Series and Figure~\ref{fig:tradeoff}}
+
+\subsection{Training length}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/curves}
+\caption{Development set after every epoch. Top: joint goal accuracy. Bottom: lead of Residual Coconut over each other rule. Mean of three seeds, bars reach from the lowest to the highest seed.}
+\label{fig:curves}
+\end{figure}
+
+\pending{text on the curves}
+
+\subsection{Inside the stored vector}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/share}
+\caption{Share of the latest write in the vector that the reader gets, for the first seven writes after the first turn (96 development dialogues, six epochs). Only what differs between dialogues counts. Mean of three seeds, bars reach from the lowest to the highest seed.}
+\label{fig:share}
+\end{figure}
+
+\pending{text on the shares and the gate}
+
+\section{Limitations}
+
+\pending{check against the results}
+All results are for GPT-2 small and one vector. Larger models or several vectors may shift the balance between the rules. Three seeds give a rough picture of the variation between training runs. The dialogues contain reminders, so keeping without help is only tested in Series, and Series starts from weights that suit Residual Coconut better than Coconut. We compare rules inside one protocol and do not claim that one vector is a good tracker: systems that read the history score far higher. The gated blend is about 1\% larger than the other models. The test sets were scored twice, and the scores of the shorter training were known when the longer one was planned.
+
+\section{Conclusion}
+
+\pending{conclusion}
+
+\clearpage
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\clearpage
+\appendix
+
+\section{Details of data, training and checks}
+\label{app:details}
+
+\paragraph{MultiWOZ 2.4.} The state of a user turn is taken from the metadata of the system turn that follows it, whose text is not shown before the next write. The 30 fields are the \texttt{semi} and \texttt{book} entries of attraction (3), hotel (10), restaurant (7), taxi (4) and train (6), without \texttt{booked}. References and answers are lowercased and white space is collapsed, and nothing else is corrected. Empty, missing, \texttt{not mentioned} and \texttt{none} all become the answer \texttt{none}, while \texttt{dontcare} stays a value. Where the release lists alternatives, the first is the training target and each is accepted.
+
+\paragraph{SGD.} A question is the name of the service and the description of the slot. The required and optional slots of all intents of the service are asked, so neither the active intent nor the filled slots are given away. The first listed variant is the training target, and all variants are passed to the official scorer with fuzzy matching. A service counts as seen if it is in the training schema.
+
+\paragraph{Input and output.} Every pass starts at position zero with an empty cache. The stored vector has 768 numbers in 32-bit precision. Answers are decoded greedily with at most 32 tokens, and the longest reference has 21. \pending{largest numbers of cut and malformed answers}
+
+\paragraph{Training.} The learning rate rises linearly over the first 133 (MultiWOZ), 387 (SGD) or 234 (Series) updates and stays constant. Six epochs are 5,328, 15,468 and 9,378 updates. The dialogue models start from the pretrained GPT-2 with two new marker embeddings that are the same for all rules. Passes run in bfloat16 with 32-bit weights and states, and the Series runs of seed 43 \pending{check precision} in 32 bits. If epochs tie on the development score, the lower answer loss decides, then the earlier epoch.
+
+\paragraph{Checks before the test.} On the trained models of every seed we checked that references line up with the releases, that a later utterance never changes an earlier memory or answer, that a turn with two services is written once, that the blends with all weight on the new vector equal Coconut, and that both versions of a Series document end with the same event. The saved answers reproduce the score and the loss that chose each epoch. The official SGD program gives exactly our score for all runs. A separate program that reads only the released files and the saved answers recomputed all scores and intervals.
+
+\section{Single seeds}
+\label{app:seeds}
+
+\begin{table}[h]
+\centering\small
+\input{tables/seeds}
+\caption{Residual Coconut minus each other rule in joint goal accuracy, in points. \emph{Dialogues}: 95\% bootstrap interval over dialogues for these trained models. \emph{Seeds}: 95\% $t$ interval that takes the three seeds as a sample of possible training runs.}
+\label{tab:seeds}
+\end{table}
+
+\pending{chosen epochs, and how far two trainings with the same seed lie apart}
+
+\section{Further scores}
+
+\begin{table}[h]
+\centering\small
+\input{tables/secondary}
+\caption{Further scores in percent (six epochs). Slot accuracy counts all 30 fields of a turn. The average goal accuracy is the official one of SGD, over fields with a value.}
+\label{tab:secondary}
+\end{table}
+
+\begin{table}[h]
+\centering\small
+\input{tables/answers}
+\caption{What a filled field got as an answer, in percent of all such fields (six epochs). \emph{An earlier value} is one that the same field had before in this dialogue. The number of fields is in brackets.}
+\label{tab:answers}
+\end{table}
+
+\section{Predictions and outcomes}
+\label{app:predictions}
+
+\begin{table}[h]
+\centering\small
+\resizebox{\linewidth}{!}{\input{tables/predictions}}
+\caption{The nine predictions for six epochs, written before the first of these runs. A prediction holds if all three seeds have the predicted sign and the interval excludes zero. ``By less'' refers to the lead with three epochs.}
+\label{tab:predictions}
+\end{table}
+
+\pending{text on the predictions}
+
+\section{Cost}
+
+\begin{table}[h]
+\centering\small
+\input{tables/cost}
+\caption{Added parameters, input tokens of the writer per later write, and hours of training per run (six epochs, three runs side by side on one RTX 4090).}
+\label{tab:cost}
+\end{table}
+
+\section{Published scores, for orientation only}
+\label{app:published}
+
+These systems read the dialogue history or their own earlier predictions at every turn. Their scores show what a memory of one vector costs, and not how good an update rule is. On MultiWOZ~2.4 the list of the dataset's authors goes from 55.05 (TRADE) over 66.78 (SOM-DST) to 80.10 (MetaASSIST with STAR) \citep{wu2019trade, kim2020somdst, ye2022metaassist}. On the SGD test set the baseline of the challenge reached 25.37 and the best entry 86.53, with 41.25 and 92.41 on seen services and 20.00 and 84.56 on unseen ones \citep{rastogi2020dstc8}.
+
+\end{document}
