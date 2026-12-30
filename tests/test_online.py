@@ -14,7 +14,7 @@ from torch.testing import assert_close
 from recall import data, dialogue, evaluate, runs, train
 from recall.data import collate, series_episode
 from recall.dialogue import MULTIWOZ, SGD, dialogue_episodes, frame_changes, read_parts, score_frame, stream_batch, turns_of, variants
-from recall.model import BLEND_ARMS, ONLINE_ARMS, Method, RecallModel
+from recall.model import BLEND_ARMS, ONLINE_ARMS, REFERENCES, Method, RecallModel
 from recall.runs import folder
 from test_checks import BOT, EOT, LATENT, PAD, gpt2  # noqa: F401, a fixture
 from test_recall import MARKERS, POOLS, logits, runs_of, small  # noqa: F401, a fixture
@@ -223,6 +223,46 @@ def test_writer_parts_hold_every_prefix_once():
     assert [turns_of(e) for p in parts for e in p] == sorted(map(turns_of, chunk), reverse=True)
 
 
+def test_the_references_hear_one_exchange_or_everything():
+    tok, stream, texts = Letters(), made(), [[dialogue.turn_text(t) for t in d["turns"]] for d in talks()]
+    last, whole = (dialogue_episodes(tok, SGD, talks(), FIELDS, arm) for arm in REFERENCES)
+    assert [[e.document for e in g] for g in last] == [tok(said)["input_ids"] for said in texts]
+    assert [[e.document for e in g] for g in whole] == [[tok("\n".join(said[: t + 1]))["input_ids"] for t in range(len(said))] for said in texts]
+    for group in (last, whole):  # the same questions as the stream, and a single write
+        assert [[(e.episode_id, e.group_id, e.meta, e.queries) for e in g] for g in group] == [[(e.episode_id, e.group_id, e.meta, e.queries) for e in g] for g in stream]
+        assert all(turns_of(e) == 1 for g in group for e in g)
+
+
+@pytest.mark.parametrize("arm", REFERENCES)
+def test_a_reference_writes_every_turn_on_its_own(model, arm):
+    method, groups = Method(arm, "state"), dialogue_episodes(Letters(), SGD, talks(), FIELDS, arm)
+    cfg = CPU | {"eval_columns": 120}
+    batches = evaluate.written_together(groups, method, cfg)
+    assert len(batches) > 1 and Counter(e.episode_id for b in batches for g in b for e in g) == Counter(e.episode_id for g in groups for e in g) and all(len(g) == 1 for b in batches for g in b)
+    for batch in batches:
+        write, asked = stream_batch(batch, MARKERS, PAD)
+        together = model.write_turns(method, **write).vectors
+        assert len(together) == len(batch) and [row for row, *_ in asked] == [i for i, (e,) in enumerate(batch) for _ in e.queries]
+        for row, (e,) in enumerate(batch):
+            text = torch.tensor([[*e.document, BOT]])
+            assert_close(together[row, 0], model.backbone.norm(model.core.start(text, torch.ones_like(text)).s)[0], atol=1e-4, rtol=1e-3)
+    found, counts = evaluate.stream_answers(model, Letters(), method, groups, cfg)
+    assert len(found) == counts["questions"] == 18 and (counts["dialogues"], counts["writes"], counts["later_writes"]) == (3, 8, 5)
+    other = evaluate.stream_answers(model, Letters(), Method("coconut", "state"), made(), CPU)[1]
+    if arm == "last_exchange":  # the marker takes the place of the memory, so it reads as much as Coconut
+        assert counts == other
+    else:
+        assert counts["first_write_tokens"] == other["first_write_tokens"] and counts["later_write_tokens"] > other["later_write_tokens"]
+
+
+def test_references_only_exist_for_dialogues_under_state_access(small):  # noqa: F811
+    run, config = small
+    with pytest.raises(ValueError):
+        Method("whole_dialogue", "full")
+    with pytest.raises(SystemExit):
+        run(train, config("static", "static"), "state", "last_exchange")
+
+
 def test_reader_parts_hold_every_question_once():
     write, asked = stream_batch(made(), MARKERS, PAD)
     whole = list(read_parts(asked, MARKERS, PAD, 10**6))
@@ -329,7 +369,7 @@ def talking(small, monkeypatch):  # noqa: F811
     return run, path
 
 
-@pytest.mark.parametrize("arm", CORE)
+@pytest.mark.parametrize("arm", CORE + REFERENCES)
 def test_dialogues_train_and_every_frame_is_scored(talking, arm):
     run, path = talking
     run(train, path, "state", arm)
@@ -339,8 +379,11 @@ def test_dialogues_train_and_every_frame_is_scored(talking, arm):
     assert done["episodes"] == 8 and done["updates"] == 2 and done["selected"]["score"] == pytest.approx(np.mean([r["joint"] for r in rows]))
     assert [(r["dialogue"], r["turn"], r["service"]) for r in rows] == [(d["id"], t["index"], s) for d in talks() for t in d["turns"] for s in t["frames"]]
     written = [len(e) for g in made() for e in g[-1].events.values()]
+    if arm == "whole_dialogue":
+        written = [len(e.document) for g in dialogue_episodes(Letters(), SGD, talks(), FIELDS, arm) for e in g[1:]]
     assert {k: counts[k] for k in ("dialogues", "writes", "later_writes", "questions", "event_tokens", "later_write_tokens")} == {
         "dialogues": 3, "writes": 8, "later_writes": 5, "questions": 18, "event_tokens": sum(written), "later_write_tokens": sum(written) + 5 * (1 + (arm == "online_rmt"))}
+    assert counts["first_write_tokens"] == sum(len(g[0].document) + 1 for g in made())
     for r in rows:
         gold = next(d for d in talks() if d["id"] == r["dialogue"])["turns"][r["turn"] // 2]["frames"][r["service"]]
         assert r["joint"] == pytest.approx(score_frame(SGD, SERVICES[r["service"]], gold, r["predicted"])[0], abs=1e-5)
@@ -423,7 +466,8 @@ def test_the_longer_training_changes_nothing_but_its_length():
     updates = {"multiwoz24": 888, "sgd": 2578, "series_online": 1563}  # of one epoch
     for name, one in updates.items():
         short, long = (load_config(ROOT / "configs" / f"recall_{n}.yaml") for n in (name, f"{name.removesuffix('_online')}_6ep"))
-        assert {k for k in short.keys() | long.keys() if short.get(k) != long.get(k)} - {"arms", "core"} == {"name", "epochs", "warmup_frac", "keep_state"}
+        assert {k for k in short.keys() | long.keys() if short.get(k) != long.get(k)} - {"arms", "core", "references"} == {"name", "epochs", "warmup_frac", "keep_state"}
+        assert long.get("references") == (None if "series" in name else {"state": list(REFERENCES)})
         assert long["epochs"] == 2 * short["epochs"] and long["arms"] == long["core"] == {"state": list(CORE)}
         assert long["epochs"] * one * long["warmup_frac"] == short["epochs"] * one * short["warmup_frac"]
 

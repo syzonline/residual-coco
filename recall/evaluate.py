@@ -23,8 +23,8 @@ import torch.nn.functional as F
 from checkpoints import DEVICE, autocast
 from config import write_rows
 from recall.data import CHANGES, EVENT_STEPS, TRAIN_EPISODE, TRANSITIONS, WORLDS, collate, edit_episode, load_pools, load_rows, series_episode, static_episode
-from recall.dialogue import DIALOGUES, NONE, dialogue_episodes, load_fields, parse_answer, read_parts, score_frame, stream_batch
-from recall.model import ACCESS, CARRY_ARMS, map_cache
+from recall.dialogue import DIALOGUES, NONE, dialogue_episodes, load_fields, parse_answer, read_parts, score_frame, stream_batch, write_parts
+from recall.model import ACCESS, CARRY_ARMS, REFERENCES, map_cache
 from recall.runs import budgets_of, folder, load, load_trained
 from recall.text import ANSWER_LIMIT, VARIANTS, by_document, exact, f1, text_episode
 from rollout import step_alpha
@@ -285,6 +285,14 @@ def pair_rows(model, tok, method, cfg):
 # ------------------------------------------------------------------------------------------------------ dialogues
 
 
+def written_together(dialogues, method, cfg):
+    """Batches of the writer: `eval_batch` dialogues, the ones with most turns first. The references write every user turn on its own."""
+    if method.arm in REFERENCES:
+        return [[[e] for e in part] for part in write_parts([e for d in dialogues for e in d], cfg["eval_columns"])]
+    order = sorted(dialogues, key=len, reverse=True)
+    return [order[at : at + cfg["eval_batch"]] for at in range(0, len(order), cfg["eval_batch"])]
+
+
 @torch.no_grad()
 def stream_answers(model, tok, method, dialogues, cfg):
     """Greedy answers to every question of whole dialogues, each a list of the episodes of its user turns. A dialogue is written once.
@@ -292,7 +300,7 @@ def stream_answers(model, tok, method, dialogues, cfg):
     Returns {(dialogue, turn, service, field): (text, whether it ended, summed NLL of the training answer with its EOS)} and counts.
     """
     markers, pad, eos, found = model.backbone.marker_ids.tolist(), tok.pad_token_id, tok.eos_token_id, {}
-    order, counts, words = sorted(range(len(dialogues)), key=lambda i: -len(dialogues[i])), Counter(dialogues=len(dialogues)), {}
+    counts, words = Counter(dialogues=len(dialogues)), {}
 
     def text(ids):  # most answers are the same few, so each one is decoded once
         key = tuple(ids[: ids.index(eos)] if eos in ids else ids)
@@ -300,8 +308,8 @@ def stream_answers(model, tok, method, dialogues, cfg):
             words[key] = tok.decode(list(key))
         return words[key], eos in ids
 
-    for at in range(0, len(order), cfg["eval_batch"]):
-        write, asked = stream_batch([dialogues[i] for i in order[at : at + cfg["eval_batch"]]], markers, pad, DEVICE)
+    for batch in written_together(dialogues, method, cfg):
+        write, asked = stream_batch(batch, markers, pad, DEVICE)
         nlls, answers = [0.0] * len(asked), [None] * len(asked)
         with autocast(cfg):
             memory = model.write_turns(method, **write)
@@ -315,9 +323,12 @@ def stream_answers(model, tok, method, dialogues, cfg):
                     answers[i] = text(got)
         for (_, e, q), (answer, ended), nll in zip(asked, answers, nlls):
             found[e.group_id, e.meta["turn"], q.meta["service"], q.role] = (answer, ended, nll)
-        later = len(memory.pos) - len(write["turns"])  # every write but the first of a dialogue also gets the memory, and RMT-1 gets it twice
-        event_tokens = sum(int(mask.sum()) for _, mask in write["events"].values())
-        counts.update(writes=len(memory.pos), first_write_tokens=int(write["document_mask"].sum()), later_writes=later, event_tokens=event_tokens,
+        first_tokens, later = int(write["document_mask"].sum()), len(memory.pos) - len(write["turns"])
+        event_tokens = sum(int(mask.sum()) for _, mask in write["events"].values())  # every later write also gets the memory, and RMT-1 gets it twice
+        if method.arm in REFERENCES:  # every write is a first one here. Those of later user turns are counted like the later writes of the others
+            late = [len(e.document) for (e,) in batch if e.meta["turn"]]
+            later, event_tokens, first_tokens = len(late), sum(late), first_tokens - sum(late) - len(late)
+        counts.update(writes=len(memory.pos), first_write_tokens=first_tokens, later_writes=later, event_tokens=event_tokens,
                       later_write_tokens=event_tokens + later * (2 if method.arm == "online_rmt" else 1), questions=len(asked),
                       answer_tokens=sum(len(q.answer) for *_, q in asked))
     return found, dict(counts)
@@ -327,7 +338,7 @@ def stream_rows(model, tok, method, cfg, split, subset=None):
     """One row per user turn and service: the answers that are not `none`, the joint score and what went wrong in decoding. And the counts."""
     task = cfg["task"]
     rows, fields = load_rows(task, split, subset), load_fields(task)
-    found, counts = stream_answers(model, tok, method, dialogue_episodes(tok, task, rows, fields), cfg)
+    found, counts = stream_answers(model, tok, method, dialogue_episodes(tok, task, rows, fields, method.arm), cfg)
     out = []
     for row in rows:
         for turn in row["turns"]:
@@ -399,10 +410,10 @@ def costs(model, tok, method, cfg, documents=30, warmup=5):
 # ------------------------------------------------------------------------------------------------------ validation
 
 
-def training_episodes(cfg, tok):
+def training_episodes(cfg, tok, arm=None):
     rows = load_rows(cfg["task"], cfg.get("train_split", "train"), cfg.get("train_subset"))
     if cfg["task"] in DIALOGUES:  # one episode per user turn
-        return [e for dialogue in dialogue_episodes(tok, cfg["task"], rows, load_fields(cfg["task"])) for e in dialogue]
+        return [e for dialogue in dialogue_episodes(tok, cfg["task"], rows, load_fields(cfg["task"]), arm) for e in dialogue]
     if cfg["task"] in VARIANTS:
         return [text_episode(tok, [r]) for r in rows]
     pools = load_pools()

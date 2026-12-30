@@ -4,3 +4,5 @@ inherit: recall_multiwoz24.yaml
 epochs: 6
 warmup_frac: 0.025
 keep_state: true             # leaves the optimizer state of the last epoch in RC_SCRATCH, so that a longer training could continue from it
+references:                  # run after the arms. A new vector at every turn: from the last exchange alone, or from the whole dialogue so far
+  state: [last_exchange, whole_dialogue]

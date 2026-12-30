@@ -195,3 +195,24 @@ TF32 is now on in BF16 runs and off in FP32 runs, in training and in scoring. Th
 | 9 | Series, one fact five times, last value | R lowest | R below C and RMT-1 | As 7 |
 
 **Correction, 2026-12-29, minutes after the start: same seed, but not the same bits.** The first three epochs of a new run have the same batches in the same order and the same learning rates as the finished run, but they do not repeat it exactly. Already at update 20 the training losses are about 1% apart. The settings are the same. The reason is that the GPU adds up some gradients in no fixed order: the gradient of one batch, computed twice, has the same loss and differs by up to 0.4% in a tensor. In PyTorch's deterministic mode it is the same bit for bit. Adam makes such differences grow in the first updates, where it scales every weight's step to the same size. Nothing is changed because of this, since the finished runs were trained in the same way. The report will use it: a finished run and the first half of its new run show how far two trainings with the same seed lie apart.
+
+## Two references: plan of 2026-12-29, written before their first run
+
+**Why.** So far the five rules are only compared with each other. Two more models show what their scores mean: how much a memory is worth at all, and how much is lost because the history cannot be read again. The user agreed to them while the first of the 45 runs were training.
+
+| Reference | What the writer gets at user turn t |
+|---|---|
+| `last_exchange` | Only the last exchange, `System: S_(t-1)` and `User: U_t`. This is the text that the five rules get at this turn |
+| `whole_dialogue` | Everything said up to user turn t, one exchange per line pair, in a single pass |
+
+**What they are.** Both write a new vector at every user turn and pass nothing on to the next one, so they have no update rule. Everything else is as for the five rules: the reader and its questions, the loss, the batches, seeds 17, 29 and 43, six epochs, learning rate and warm-up, the choice of the epoch on the development set, and the scorers. `whole_dialogue` also answers from a single vector. It is therefore the upper end for this reader, not a tracker that could be compared with published ones. The longest dialogue of both releases has 998 tokens, so nothing is cut off. The Series has no references: by its design, the last event says nothing about the untouched facts.
+
+**What counts.** The 12 runs start after the 45. The test sets are still scored in one pass, which now waits until the epoch of all 57 runs is chosen and all checks have passed. The references have no part in the decision rule, and no setting of the five rules depends on them. The report shows them beside the rules, and how far each rule gets in test JGA on the way from `last_exchange` (0%) to `whole_dialogue` (100%).
+
+**Predictions,** with the same meaning of supported as above.
+
+| # | Contrast | Six epochs | Reason |
+|---|---|---|---|
+| 10 | R − last exchange, JGA | R higher on both | Most values were said before the last exchange |
+| 11 | R − whole dialogue, JGA | R lower on both | R has to carry every value through all later writes |
+| 12 | R − last exchange, changed fields | R lower on both | No old value competes with the new one |

@@ -20,7 +20,7 @@ from data import epoch_order
 from recall.data import collate
 from recall.dialogue import DIALOGUES, read_parts, stream_batch, write_parts
 from recall.evaluate import training_episodes, validate
-from recall.model import ACCESS
+from recall.model import ACCESS, REFERENCES
 from recall.runs import build, check_same, facts, folder, load, load_start, method_of, resume_files, save, set_products
 from train import lr_factor
 
@@ -92,10 +92,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", required=True)
     parser.add_argument("--access", required=True, choices=list(ACCESS))
-    parser.add_argument("--arm", required=True, choices=sorted({arm for arms in ACCESS.values() for arm in arms}))
+    parser.add_argument("--arm", required=True, choices=sorted({arm for arms in (*ACCESS.values(), REFERENCES) for arm in arms}))
     parser.add_argument("--seed", type=int, required=True)
     args = parser.parse_args()
     cfg = load(args.config, args.seed)
+    if args.arm in REFERENCES and cfg["task"] not in DIALOGUES:
+        parser.error(f"{args.arm} is only defined for dialogues")
     method, seed, out = method_of(cfg, args.access, args.arm), args.seed, folder(cfg, args.access, args.arm, args.seed)
     check_same(cfg, method, out)
     if (out / "selection.json").exists():
@@ -107,7 +109,7 @@ def main():
     model, tok = build(cfg, method, seed)
     start = load_start(cfg, model, seed, args.arm)
     params = [p for p in model.parameters() if p.requires_grad]
-    episodes = training_episodes(cfg, tok)
+    episodes = training_episodes(cfg, tok, args.arm)
     n_batches = math.ceil(len(episodes) / cfg["batch_size"])
     total = n_batches * cfg["epochs"]
     optimizer = torch.optim.AdamW(params, lr=cfg["lr"], weight_decay=cfg["weight_decay"], fused=DEVICE == "cuda")

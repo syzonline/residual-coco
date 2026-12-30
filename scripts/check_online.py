@@ -11,6 +11,7 @@ scorers     The saved validation scores are those of the official DSTC8 program 
 selection   The saved validation answers have exactly the scores and counts that chose the epoch, so scoring a run repeats what its training saw. The loss
             may differ by 1e-7: the GPU adds the token losses of an answer in no fixed order, which now and then moves the last saved digit of a row.
 blends      With all weight on the new vector, both blends give the memories of Coconut bit for bit, with the weights of the trained Coconut.
+references  The two references of the longer training get exactly the last exchange, or everything said so far, and write every user turn on its own.
 pairs       The two conditions of the Series share document, incoming values, last event, questions and answers, and no document is in another split.
 """
 
@@ -33,10 +34,11 @@ from config import find_asset, find_model
 from recall import data, runs
 from recall.dialogue import DIALOGUES, MULTIWOZ, SGD, dialogue_episodes, load_fields, stream_batch
 from recall.evaluate import stream_score
-from recall.model import Method
+from recall.model import REFERENCES, Method
 from recall.online_report import LENGTHS, config_of, report_folder
 
 ARMS = ("coconut", "residual", "online_rmt", "gated_blend", "fixed_blend")
+runs_of = lambda epochs: ARMS if epochs == 3 else ARMS + REFERENCES  # what was trained on the dialogues
 one_line = lambda text: " ".join(text.split())
 
 
@@ -145,10 +147,27 @@ def model_checks(task, seed, epochs, tok, t=4, dialogues=64):
             "changed_after_turn": t, "arms": report}
 
 
+def reference_checks(task, seed, epochs, tok, gold):
+    """The writer's text at every user turn against the second parser, and one row of the writer for each of these turns."""
+    cfg, fields, rows = runs.load(config_of(task, epochs), seed), load_fields(task), data.load_rows(task, "val")
+    said = {name: [f"User: {one_line(user)}" if before is None else f"System: {one_line(before)}\nUser: {one_line(user)}" for _, before, user, *_ in turns] for name, turns in gold.items()}
+    expected = {"last_exchange": lambda texts, t: texts[t], "whole_dialogue": lambda texts, t: "\n".join(texts[: t + 1])}
+    out = {}
+    for arm in REFERENCES:
+        prefixes = [(e, expected[arm](said[row["id"]], t)) for row, group in zip(rows, dialogue_episodes(tok, task, rows, fields, arm)) for t, e in enumerate(group)]
+        assert all(tok.decode(e.document) == text and not e.events for e, text in prefixes), (task, arm)
+        assert max(len(e.document) for e, _ in prefixes) < 1024
+        model, _, method = runs.load_trained(cfg, "state", arm, seed)
+        first, _ = memories(model, tok, method, [[e] for e, _ in prefixes[:64]], cfg, seen := [])
+        assert seen == [64] and len(first) == 64
+        out[arm] = {"texts_compared": len(prefixes), "longest_text_in_tokens": max(len(e.document) for e, _ in prefixes)}
+    return out
+
+
 def multiwoz_scores(seed, epochs, gold):
     """Joint goal accuracy from the saved answers and the released annotation: all 30 values at once, as a set of pairs."""
     out = {}
-    for arm in ARMS:
+    for arm in runs_of(epochs):
         saved = data.read_rows(runs.folder(runs.load(config_of(MULTIWOZ, epochs)), "state", arm, seed) / "eval" / "val.jsonl")
         right = []
         for row in saved:
@@ -161,7 +180,7 @@ def multiwoz_scores(seed, epochs, gold):
 
 def scored_again(task, seed, epochs):
     out = {}
-    for arm in ARMS:
+    for arm in runs_of(epochs):
         run = runs.folder(runs.load(config_of(task, epochs)), "state", arm, seed)
         chosen, counts = json.loads((run / "selection.json").read_text())["selected"], json.loads((run / "eval" / "val_counts.json").read_text())
         found = stream_score(data.read_rows(run / "eval" / "val.jsonl"), counts)
@@ -190,11 +209,13 @@ def main():
     parser.add_argument("--epochs", type=int, choices=LENGTHS, default=3)
     args = parser.parse_args()
     seed, epochs, tok, report = args.seed, args.epochs, load_tokenizer(find_model("gpt2")), {}
-    with ThreadPoolExecutor(len(ARMS)) as pool:  # the official program in processes of its own
+    with ThreadPoolExecutor(len(runs_of(epochs))) as pool:  # the official program in processes of its own
         official = {arm: pool.submit(subprocess.run, [sys.executable, ROOT / "scripts/check_sgd_scorer.py", "--split", "val", "--arm", arm, "--seed", str(seed), "--epochs", str(epochs)],
-                                     capture_output=True, text=True) for arm in ARMS}
+                                     capture_output=True, text=True) for arm in runs_of(epochs)}
         report["alignment"] = {task: alignment(task, tok) for task in DIALOGUES}
         report["leakage_and_writes_and_blends"] = {task: model_checks(task, seed, epochs, tok) for task in DIALOGUES}
+        if epochs != 3:
+            report["references"] = {task: reference_checks(task, seed, epochs, tok, released(task)["val"]) for task in DIALOGUES}
         report["scorers"] = {"multiwoz24_second_implementation": multiwoz_scores(seed, epochs, released(MULTIWOZ)["val"])}
         for arm, done in ((arm, job.result()) for arm, job in official.items()):
             assert done.returncode == 0, done.stderr[-2000:]

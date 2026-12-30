@@ -3,3 +3,5 @@ inherit: recall_sgd.yaml
 epochs: 6
 warmup_frac: 0.025
 keep_state: true
+references:                  # run after the arms. A new vector at every turn: from the last exchange alone, or from the whole dialogue so far
+  state: [last_exchange, whole_dialogue]

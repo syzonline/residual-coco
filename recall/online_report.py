@@ -23,16 +23,18 @@ from config import RESULTS, ROOT, read_rows
 from recall.analyze import Loads, resampled, summary
 from recall.data import SERIES_LOADS, load_rows
 from recall.dialogue import MULTIWOZ, SGD, clean, frame_changes, load_fields, score_frame
+from recall.model import REFERENCES
 from recall.runs import folder, load
 
 C, R, RMT, GATED, FIXED = "coconut", "residual", "online_rmt", "gated_blend", "fixed_blend"
 OTHERS = (C, RMT, GATED, FIXED)
 ARMS = (R, *OTHERS)
+LAST, WHOLE = REFERENCES  # shown beside the arms and outside the decision rule
 LENGTHS = (3, 6)  # epochs of the two trainings of the study
 LOOK = {C: dict(color="#2f86e8", marker="o"), R: dict(color="#ee6a2c", marker="s"), RMT: dict(color="#067a5b", marker="^"),  # any two can be told apart
         GATED: dict(color="#8c2f8f", marker="D"), FIXED: dict(color="#d6a800", marker="v", linestyle=(0, (4, 2)))}
-SHORT = {R: "R", C: "C", RMT: "RMT-1", GATED: "Gated blend", FIXED: "Fixed blend"}
-LONG = SHORT | {R: "**Residual Coconut (R)**", C: "Coconut (C)", RMT: "Online RMT-1"}
+SHORT = {R: "R", C: "C", RMT: "RMT-1", GATED: "Gated blend", FIXED: "Fixed blend", LAST: "Last exchange", WHOLE: "Whole dialogue"}
+LONG = SHORT | {R: "**Residual Coconut (R)**", C: "Coconut (C)", RMT: "Online RMT-1", LAST: "*Reference: last exchange only*", WHOLE: "*Reference: whole dialogue, read again*"}
 TITLE = {MULTIWOZ: "MultiWOZ 2.4", SGD: "SGD", "series": "Series"}
 UNIT = {MULTIWOZ: "user turns", SGD: "user frames", "series": "documents"}
 KINDS = ("kept", "new", "changed", "again")
@@ -50,6 +52,11 @@ def config_of(task, epochs=3, arm=None):
     if task == "series" and epochs == 3 and arm not in (C, R):
         task = "series_online"
     return ROOT / "configs" / f"recall_{task}{'' if epochs == 3 else f'_{epochs}ep'}.yaml"
+
+
+def trained(task, epochs=3):
+    """The arms, and with the longer training the two references of the dialogue sets."""
+    return ARMS if epochs == 3 or task == "series" else ARMS + REFERENCES
 
 
 def report_folder(epochs=3):
@@ -101,7 +108,8 @@ class Benchmark:
 
     def __init__(self, task, split, epochs=3):
         self.task, self.split, cfg = task, split, load(config_of(task, epochs))
-        self.folders = {(arm, seed): folder(cfg, "state", arm, seed) for arm in ARMS for seed in cfg["seeds"]}
+        self.arms = trained(task, epochs)
+        self.folders = {(arm, seed): folder(cfg, "state", arm, seed) for arm in self.arms for seed in cfg["seeds"]}
         self.saved = {run: read_rows(path) for run, out in self.folders.items() if (path := out / "eval" / f"{split}.jsonl").exists()}
         rows, fields = load_rows(task, split), load_fields(task)
         listed = {(name, slot["name"]): slot["is_categorical"] for name, service in fields[split].items() for slot in service["slots"]}
@@ -125,7 +133,7 @@ class Benchmark:
         self.dialogue, self.number, self.seen, self.qualifies = (column(k) for k in ("row", "number", "seen", "qualifies"))
         self.at, self.kind, self.age = (np.array([u[i] for u in self.units]) for i in (0, 2, 3))
         self.joint, self.field, self.empty, self.given = {}, {}, {}, {}
-        for arm in ARMS:
+        for arm in self.arms:
             runs = [self.answers(run) for run in self.saved if run[0] == arm]
             if runs:
                 self.joint[arm], self.field[arm], self.empty[arm], self.given[arm] = (np.stack(x, 1) for x in zip(*runs))
@@ -202,7 +210,7 @@ class Documents(Loads):
 class Edits:
     """The new documents of the Series after five edits, to five facts or to one."""
 
-    task, split = "series", "fresh"
+    task, split, arms = "series", "fresh", ARMS
 
     def __init__(self, epochs=3):
         self.folders, self.saved = {}, {}
@@ -251,7 +259,7 @@ class Edits:
 
 def numbers(benchmark):
     """Every score with its interval, and every difference R minus another arm on their common seeds."""
-    scores, differences, seeds = [], [], {arm: benchmark.seeds(arm) for arm in ARMS}
+    scores, differences, seeds = [], [], {arm: benchmark.seeds(arm) for arm in benchmark.arms}
     for subset, score, group, found in benchmark.measures():
         name = {"benchmark": TITLE[benchmark.task], "subset": subset, "score": score, **group.size()}
         if not name["units"]:
@@ -259,7 +267,7 @@ def numbers(benchmark):
         for arm, values in found.items():
             got = summary(group, values)
             scores.append(name | {"arm": SHORT[arm], "seeds": len(seeds[arm])} | {k: got[k] for k in ("mean", "low", "high")} | {f"seed {s}": float(v) for s, v in zip(seeds[arm], got["per_seed"])})
-        for arm in OTHERS:
+        for arm in benchmark.arms[1:]:
             common = [s for s in seeds[R] if s in seeds[arm]]
             if common:
                 got = summary(group, found[R][:, [seeds[R].index(s) for s in common]] - found[arm][:, [seeds[arm].index(s) for s in common]])
@@ -280,9 +288,9 @@ def written(row, signed=False):
     return f"{row['mean']:{sign}.1f} [{row['low']:.1f}, {row['high']:.1f}]<br>" + " / ".join(f"{v:{sign}.1f}" for k, v in row.items() if k.startswith("seed "))
 
 
-def main_table(scores, differences):
+def main_table(scores, differences, arms=ARMS):
     out = []
-    for arm in ARMS:
+    for arm in arms:
         row = {"": LONG[arm]}
         for task in (MULTIWOZ, SGD):
             where = {"benchmark": TITLE[task], "subset": f"all {UNIT[task]}", "score": "JGA"}
@@ -304,12 +312,12 @@ def wide(rows, by, columns, chosen, signed=False):
 
 
 def answer_table(scores):
-    """What filled fields got as an answer, by what happened to their value in this turn. Means over seeds."""
+    """What filled fields got as an answer, by what happened to their value in this turn. Means over seeds, for everything that was trained."""
     out = []
     for name in dict.fromkeys((r["benchmark"], r["subset"], r["score"]) for r in scores if r["subset"].startswith("answers to")):
         found = {r["arm"]: r for r in scores if (r["benchmark"], r["subset"], r["score"]) == name}
         size = next(iter(found.values()))["units"]
-        out.append({"benchmark": name[0], "fields": f"{name[1].split()[2]}, {size:,}", "answer": name[2]} | {SHORT[arm]: f"{found[SHORT[arm]]['mean']:.1f}" for arm in ARMS if SHORT[arm] in found})
+        out.append({"benchmark": name[0], "fields": f"{name[1].split()[2]}, {size:,}", "answer": name[2]} | {SHORT[arm]: f"{found[SHORT[arm]]['mean']:.1f}" for arm in SHORT if SHORT[arm] in found})
     return out
 
 
@@ -331,7 +339,7 @@ def verdicts(differences):
 
 
 def run_table(parts):
-    """All 45 cells, finished or not."""
+    """All cells, finished or not."""
     out = []
     for part in parts:
         for (arm, seed), path in part.folders.items():
@@ -427,7 +435,9 @@ def main():
     breakdown = lambda r: r["benchmark"] != "Series" and not r["subset"].startswith(("user turn", "value set", "answers to"))
     series = lambda r: r["benchmark"] == "Series" and "in the document" not in r["subset"]
     missing = [f"{r['benchmark']} {r['arm']} seed {r['seed']}" for r in runs if r["status"] != "scored"]
-    sets = "development sets" if split == "val" else "test sets"
+    sets, arms = "development sets" if split == "val" else "test sets", trained(MULTIWOZ, epochs)
+    references = ["The two references have no memory between the turns, so they have no update rule. At every user turn a freshly written vector answers the questions: written from the last exchange alone, "
+                  "or from the whole dialogue so far. They show what a memory is worth and what is lost without the history, and they are no part of the decision rule.", ""]
     lines = [f"# Online state tracking with one vector: {sets}" + (f", {epochs} epochs" if epochs != 3 else ""), "",
              f"Built by `python -m recall.online_report --split {split}{f' --epochs {epochs}' if epochs != 3 else ''}` from saved predictions. {len(runs) - len(missing)} of {len(runs)} runs are scored. "
              + (f"Not scored: {', '.join(missing)}. " if missing else "") + f"[DESIGN.md]({'../' * (1 + (epochs != 3))}DESIGN.md) has the task, the arms and the predictions.", "",
@@ -435,12 +445,12 @@ def main():
              "All numbers are percentages or percentage points. The first line of a cell is the mean over seeds with its 95% interval over whole dialogues (Series: documents within each load), "
              "the second line has the seeds 17 / 29 / 43. The intervals do not include the variation between seeds.", "",
              "## Joint goal accuracy", "", f"MultiWOZ 2.4: share of all user turns with all 30 fields right. SGD: official score over all user frames (`#ALL_SERVICES`).", "",
-             show(main_table(scores, differences)), "Decision rule of the brief: a consistent advantage needs a gain at every seed and an interval above zero on both benchmarks.", "", show(verdicts(differences)),
+             show(main_table(scores, differences, arms)), *references * (arms != ARMS), "Decision rule of the brief: a consistent advantage needs a gain at every seed and an interval above zero on both benchmarks.", "", show(verdicts(differences)),
              "## Dialogue breakdown", "",
              "Qualifying: the turn keeps a filled field, fills one that never had a value, and changes nothing else. Kept, new and changed fields are averaged within a turn or frame first. "
              "Filled and empty fields are those with and without a value in the reference. The score of the filled fields on SGD is the official average goal accuracy, "
-             "and slot accuracy counts all 30 fields of a MultiWOZ turn.", "", show(wide(scores, "arm", ARMS, breakdown)),
-             show(wide(differences, "R minus", OTHERS, breakdown, signed=True)),
+             "and slot accuracy counts all 30 fields of a MultiWOZ turn.", "", show(wide(scores, "arm", arms, breakdown)),
+             show(wide(differences, "R minus", arms[1:], breakdown, signed=True)),
              "What a filled field got as an answer, in percent of all such fields. This table was added after the validation results of seed 17. An answer counts as right here if it is one of the accepted "
              "spellings, up to case and spaces, so there is no partial credit. An earlier value is one that the field had before in the same dialogue. The intervals are in the CSV files.", "", show(answer_table(scores)),
              "![Filled fields by the age of their value, and the lead of R in joint goal accuracy by user turn](figure.png)", ""]

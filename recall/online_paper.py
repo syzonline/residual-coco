@@ -13,9 +13,10 @@ import math
 import numpy as np
 
 from recall.dialogue import MULTIWOZ, SGD
-from recall.online_report import AGES, ARMS, C, FIXED, GATED, KINDS, LENGTHS, LOOK, OTHERS, R, RMT, SHORT, TITLE, TURNS, UNIT, label, pick, report_folder
+from recall.online_report import AGES, ARMS, C, FIXED, GATED, KINDS, LAST, LENGTHS, LOOK, OTHERS, R, RMT, SHORT, TITLE, TURNS, UNIT, WHOLE, label, pick, report_folder
 
-NAME = {R: r"\textbf{Residual Coconut}", C: "Coconut", RMT: "RMT-1", GATED: "Gated blend", FIXED: "Fixed blend"}
+NAME = {R: r"\textbf{Residual Coconut}", C: "Coconut", RMT: "RMT-1", GATED: "Gated blend", FIXED: "Fixed blend", LAST: "Last exchange only", WHOLE: "Whole dialogue"}
+GREY = {LAST: dict(color="#9a9a9a", marker="x", linestyle=(0, (1, 1.5))), WHOLE: dict(color="#4d4d4d", marker="+")}  # the references, which are no update rules
 SETS, SERIES = (MULTIWOZ, SGD), "series"
 MAIN, SHORTER = LENGTHS[::-1]
 T_TWO = 4.302653  # 97.5% point of the t distribution with two degrees of freedom, for three seeds
@@ -114,15 +115,21 @@ def main_table(numbers):
         for i, arm in enumerate(ARMS):
             block.append([NAME[arm], *(cell for t in SETS for cell in (columns[t][i], "" if arm == R else lead_cell(n.lead(t, whole(t), "JGA", arm))))])
         blocks.append(block)
+        if epochs == MAIN:
+            blocks.append([span(5, rf"\emph{{References without a memory, {WORDS[epochs].lower()} epochs}}", "@{}l@{}") + r" \\",
+                           *([NAME[arm], *(cell for t in SETS for cell in (number(n.score(t, whole(t), "JGA", arm)["mean"]), lead_cell(n.lead(t, whole(t), "JGA", arm))))] for arm in (LAST, WHOLE))])
     return tabular("lclcl", head, *blocks)
 
 
-def score_rows(n, wanted, compare=C):
-    """One line per (words, task, subset, score) with all arms and R minus one of them."""
+def score_rows(n, wanted, compare=C, ends=False):
+    """One line per (words, task, subset, score) with all arms and R minus one of them. ends: between the two references."""
     out = []
     for words, task, subset, score in wanted:
         values = [n.score(task, subset, score, arm)["mean"] for arm in ARMS]
         cells = [number(v) for v in values] if subset.startswith("one fact −") else best([number(v) for v in values], values)
+        if ends:
+            first, last = (number(n.score(task, subset, score, arm)["mean"]) for arm in (LAST, WHOLE))
+            cells = [first, *cells, last]
         out.append([words, *cells, lead_cell(n.lead(task, subset, score, compare))])
     return out
 
@@ -134,10 +141,11 @@ def breakdown_table(n):
     blocks = []
     for task in SETS:
         unit = UNIT[task].split()[1]
-        blocks.append([span(7, rf"\emph{{{TITLE[task]}}}", "@{}l@{}") + r" \\", *score_rows(n, [
+        blocks.append([span(9, rf"\emph{{{TITLE[task]}}}", "@{}l@{}") + r" \\", *score_rows(n, [
             ("Kept fields", task, "qualifying", "kept fields"), ("New fields", task, "qualifying", "new fields"), (f"JGA of these {unit}", task, "qualifying", "JGA"),
-            ("Changed fields", task, "a value changes", "changed fields")])])
-    return tabular("lcccccl", SCORES_HEAD, *blocks)
+            ("Changed fields", task, "a value changes", "changed fields")], ends=True)])
+    label_, *arms, lead = SCORES_HEAD[0]
+    return tabular("lcccccccl", [["", "Last", *[""] * 5, "Whole", ""], [label_, "exchange", *arms, "dialogue", lead]], *blocks)
 
 
 def series_table(n):
@@ -201,20 +209,21 @@ def outcome(row, expected, before=None):
 
 
 def predictions_table(numbers):
-    """The predictions of "Longer training" in DESIGN.md. They were written before the first run with six epochs."""
+    """The predictions of "Longer training" in DESIGN.md. The first nine were written before the first run with six epochs, the others before the first run of a reference."""
     jga, five, one = "JGA", ("five facts", "H × E"), ("one fact, five times", "last event's fact")
     kept, changed = ("qualifying", "kept fields"), ("a value changes", "changed fields")
     wanted = [(1, MULTIWOZ, jga, C, 1, True), (2, SGD, jga, C, 0, False), (3, MULTIWOZ, jga, RMT, 1, True), (3, SGD, jga, RMT, 0, False), (4, MULTIWOZ, jga, GATED, -1, False),
               (4, SGD, jga, GATED, -1, False), (5, MULTIWOZ, jga, FIXED, 1, False), (5, SGD, jga, FIXED, -1, False), (6, MULTIWOZ, kept, C, 1, False), (6, SGD, kept, C, 1, False),
               (7, MULTIWOZ, changed, C, -1, False), (7, SGD, changed, C, -1, False), (8, SERIES, five, C, 1, False), (8, SERIES, five, RMT, 1, False), (8, SERIES, five, FIXED, 1, False),
-              (8, SERIES, five, GATED, 0, False), (9, SERIES, one, C, -1, False), (9, SERIES, one, RMT, -1, False)]
+              (8, SERIES, five, GATED, 0, False), (9, SERIES, one, C, -1, False), (9, SERIES, one, RMT, -1, False),
+              *((10, task, jga, LAST, 1, False) for task in SETS), *((11, task, jga, WHOLE, -1, False) for task in SETS), *((12, task, changed, LAST, -1, False) for task in SETS)]
     words = {kept: "kept fields", changed: "changed fields", five: r"five facts, $H\!\times\!E$", one: "last of five values"}
     block, last = [], None
     for i, task, what, arm, expected, by_less in wanted:
         subset, score = (whole(task), jga) if what == jga else what
-        row, before = (numbers[e].lead(task, subset, score, arm) for e in (MAIN, SHORTER))
+        row, before = numbers[MAIN].lead(task, subset, score, arm), None if arm in (LAST, WHOLE) else numbers[SHORTER].lead(task, subset, score, arm)
         block.append([str(i) if i != last else "", f"{TITLE[task]}, {words.get(what, jga)}", NAME[arm], {1: "higher", -1: "lower", 0: "open"}[expected] + (", by less" if by_less else ""),
-                      lead_cell(before), lead_cell(row), outcome(row, expected, before if by_less else None)])
+                      lead_cell(before) if before else "", lead_cell(row), outcome(row, expected, before if by_less else None)])
         last = i
     return tabular("rllllll", [["", "Score", "Residual against", "Prediction", "Three epochs", "Six epochs", "Holds?"]], block)
 
@@ -223,11 +232,12 @@ def cost_table(numbers):
     head = [["", "Added", *(span(2, TITLE[t]) for t in SETS), "Series"], r"\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(l){7-7}",
             ["Update rule", "parameters", *["tokens per write", "hours"] * 2, "hours"]]
     block, runs = [], numbers[MAIN].runs
-    for arm in ARMS:
+    for arm in (*ARMS, LAST, WHOLE):
         of = lambda task, key: np.mean([r[key] for r in runs if r["benchmark"] == TITLE[task] and r["arm"] == SHORT[arm]])
         added = int(of(MULTIWOZ, "added parameters"))
-        block.append([NAME[arm], f"{added:,}" if added else "0", *(cell for t in SETS for cell in (f"{of(t, 'writer tokens per later write'):.1f}", f"{of(t, 'hours'):.1f}")), f"{of(SERIES, 'hours'):.1f}"])
-    return tabular("lrccccc", head, block)
+        block.append([NAME[arm], f"{added:,}" if added else "0", *(cell for t in SETS for cell in (f"{of(t, 'writer tokens per later write'):.1f}", f"{of(t, 'hours'):.1f}")),
+                      "" if arm in (LAST, WHOLE) else f"{of(SERIES, 'hours'):.1f}"])
+    return tabular("lrccccc", head, block[: len(ARMS)], block[len(ARMS) :])
 
 
 # --------------------------------------------------------------------------------------------------- figures
@@ -247,9 +257,9 @@ def finish(fig, folder, name, arms=ARMS):
     from analyze_step_decay import LINE
     import matplotlib.pyplot as plt
 
-    order = [a for a in (C, R, RMT, GATED, FIXED) if a in arms]
+    order = [a for a in (C, R, RMT, GATED, FIXED, LAST, WHOLE) if a in arms]
     plain = {**NAME, R: "Residual Coconut"}
-    fig.legend(handles=[Line2D([], [], label=plain[a], **LINE | LOOK[a]) for a in order], loc="outside lower center", ncols=len(order), frameon=False, fontsize=8.5)
+    fig.legend(handles=[Line2D([], [], label=plain[a], **LINE | (LOOK | GREY)[a]) for a in order], loc="outside lower center", ncols=min(5, len(order)), frameon=False, fontsize=8.5)
     for kind in ("pdf", "png"):
         fig.savefig(folder / f"{name}.{kind}", dpi=200)
     plt.close(fig)
@@ -258,8 +268,9 @@ def finish(fig, folder, name, arms=ARMS):
 def spread(ax, places, rows, arm, low="low", high="high", **more):
     from analyze_step_decay import LINE
 
-    ax.plot(places, [r["mean"] for r in rows], **LINE | LOOK[arm] | more)
-    ax.vlines(places, [r[low] for r in rows], [r[high] for r in rows], color=LOOK[arm]["color"], linewidth=1, alpha=0.6)
+    look = (LOOK | GREY)[arm]
+    ax.plot(places, [r["mean"] for r in rows], **LINE | look | more)
+    ax.vlines(places, [r[low] for r in rows], [r[high] for r in rows], color=look["color"], linewidth=1, alpha=0.6)
 
 
 def curve_figure(folder):
@@ -285,11 +296,14 @@ def curve_figure(folder):
 
 
 def age_figure(n, folder):
-    """Filled fields that are right by the number of writes since their value was set, and the lead of R in JGA by user turn. Bars: 95% over dialogues."""
+    """Filled fields that are right by the number of writes since their value was set, and the lead of R in JGA by user turn. Bars: 95% over dialogues.
+    The two references are in grey."""
     from analyze import MUTED
 
-    fig, panels = axes(4, (6.5, 4.9), rows=2)
+    fig, panels = axes(4, (6.5, 5.1), rows=2)
     for i, task in enumerate(SETS):
+        for arm in GREY:
+            spread(panels[i], range(len(AGES)), [n.score(task, f"value set {label(*b)} writes ago", "single filled fields", arm) for b in AGES], arm, zorder=1)
         for shift, arm in enumerate(ARMS):
             move = 0.06 * (shift - 2)
             spread(panels[i], [k + move for k in range(len(AGES))], [n.score(task, f"value set {label(*b)} writes ago", "single filled fields", arm) for b in AGES], arm)
@@ -300,7 +314,7 @@ def age_figure(n, folder):
         panels[2 + i].axhline(0, color=MUTED, linewidth=1)
         panels[2 + i].set(title=f"{TITLE[task]}: lead of Residual Coconut", xticks=range(len(TURNS)), xticklabels=[label(*b) for b in TURNS], xlabel="User turns so far",
                           ylabel="Points of JGA" if not i else "")
-    finish(fig, folder, "age")
+    finish(fig, folder, "age", ARMS + (LAST, WHOLE))
 
 
 def tradeoff_figure(n, folder):
@@ -336,6 +350,12 @@ def share_figure(folder):
 # ------------------------------------------------------------------------------------------------------- text
 
 
+def share(n, task, arm, seed=None):
+    """How far a rule gets from no memory (0) to reading everything again (1), in test JGA."""
+    low, value, high = (n.score(task, whole(task), "JGA", a)[f"seed {seed}" if seed else "mean"] for a in (LAST, arm, WHOLE))
+    return (value - low) / (high - low)
+
+
 def text_numbers(numbers):
     """Numbers of the text that no table has."""
     curves = {e: rows_of(e, "val", "curves") for e in LENGTHS}
@@ -349,6 +369,8 @@ def text_numbers(numbers):
         for epochs in LENGTHS:
             lead = [np.mean([score[epochs][TITLE[task], "R", s, e] - score[epochs][TITLE[task], "C", s, e] for s in (17, 29, 43)]) for e in range(1, epochs + 1)]
             out["lead of R over Coconut on the development sets by epoch"][f"{TITLE[task]}, {epochs} epochs"] = [round(v, 2) for v in lead]
+    out["share of the way from the last exchange to the whole dialogue, JGA"] = {TITLE[task]: {
+        SHORT[arm]: {"mean": round(100 * share(numbers[MAIN], task, arm), 1), "by seed": [round(100 * share(numbers[MAIN], task, arm, s), 1) for s in (17, 29, 43)]} for arm in ARMS} for task in SETS}
     for epochs in LENGTHS:
         for task in (*SETS, SERIES):
             out["chosen epochs"][f"{TITLE[task]}, {epochs} epochs"] = sorted(int(r["chosen epoch"]) for r in numbers[epochs].runs if r["benchmark"] == TITLE[task])

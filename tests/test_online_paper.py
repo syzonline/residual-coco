@@ -6,7 +6,7 @@ import re
 import pytest
 
 from recall import online_paper as paper
-from recall.online_report import ARMS, C, GATED, LENGTHS, R, SHORT, TITLE
+from recall.online_report import ARMS, C, GATED, LAST, LENGTHS, R, SHORT, TITLE, WHOLE
 
 SEEDS = ("seed 17", "seed 29", "seed 43")
 
@@ -15,19 +15,35 @@ def row(mean, low, high, *seeds):
     return {"mean": mean, "low": low, "high": high, "units": 1234.0} | dict(zip(SEEDS, seeds))
 
 
+MEANS = dict(zip((*ARMS, LAST, WHOLE), (50, 40, 30, 20, 10, 0, 80)))
+
+
 class Stand_in:
-    """Scores 50, 40, 30, ... in the order of the arms. R minus an arm is the difference."""
+    """Scores 50, 40, 30, ... in the order of the arms, and references below and above them. R minus an arm is the difference."""
 
     runs = [{"benchmark": TITLE[task], "arm": SHORT[arm], "seed": 17.0, "added parameters": 1180416.0 * (arm == GATED), "writer tokens per later write": 41.52, "hours": 1.25,
-             "chosen epoch": 6.0} for task in (*paper.SETS, paper.SERIES) for arm in ARMS]
+             "chosen epoch": 6.0} for task in (*paper.SETS, paper.SERIES) for arm in MEANS if task != paper.SERIES or arm in ARMS]
 
     def score(self, task, subset, score, arm):
-        mean = 50 - 10 * ARMS.index(arm)
+        assert arm in ARMS or task != paper.SERIES
+        mean = MEANS[arm]
         return row(mean, mean - 1, mean + 1, mean, mean, mean)
 
     def lead(self, task, subset, score, arm):
-        mean = 10 * ARMS.index(arm)
+        mean = MEANS[R] - MEANS[arm]
         return row(mean, mean - 1, mean + 1, mean, mean, mean)
+
+
+class Shorter(Stand_in):
+    """The training with three epochs has no references."""
+
+    def score(self, task, subset, score, arm):
+        assert arm in ARMS
+        return super().score(task, subset, score, arm)
+
+    def lead(self, task, subset, score, arm):
+        assert arm in ARMS
+        return super().lead(task, subset, score, arm)
 
 
 @pytest.mark.parametrize("found, star", [(row(2, 1, 3, 1, 2, 3), True), (row(-2, -3, -1, -1, -2, -3), True), (row(2, 1, 3, -1, 2, 5), False), (row(2, -1, 5, 1, 2, 3), False)])
@@ -49,7 +65,8 @@ def test_the_interval_over_seeds_is_the_t_interval():
 
 def test_every_table_is_complete_and_the_best_score_of_a_row_is_bold():
     n = Stand_in()
-    numbers = dict.fromkeys(LENGTHS, n)
+    numbers = {3: Shorter(), 6: n}
+    assert set(numbers) == set(LENGTHS)
     for text in (paper.main_table(numbers), paper.breakdown_table(n), paper.series_table(n), paper.secondary_table(n), paper.seeds_table(numbers), paper.answers_table(n), paper.predictions_table(numbers),
                  paper.cost_table(numbers)):
         columns = len(re.sub(r"@\{[^}]*\}", "", re.match(r"\\begin\{tabular\}\{((?:@\{[^}]*\}|\w)+)\}", text)[1]))
@@ -58,7 +75,9 @@ def test_every_table_is_complete_and_the_best_score_of_a_row_is_bold():
             merged = sum(int(k) - 1 for k in re.findall(r"\\multicolumn\{(\d+)\}", line))
             assert line.count("&") + 1 + merged == columns, line
         assert "None" not in text and len(lines) > 5
-    assert r"\textbf{50.0} & 40.0 & 30.0 & 20.0 & 10.0 & $+10.0$$^*$" in paper.breakdown_table(n)
+    assert r"& 0.0 & \textbf{50.0} & 40.0 & 30.0 & 20.0 & 10.0 & 80.0 & $+10.0$$^*$" in paper.breakdown_table(n)
+    assert r"\textbf{50.0} & 40.0 & 30.0 & 20.0 & 10.0 & $+10.0$$^*$" in paper.series_table(n)
+    assert [paper.share(n, task, arm) for task in paper.SETS for arm in (LAST, C, R, WHOLE)] == [0, 0.5, 0.625, 1] * 2
     assert paper.main_table(numbers).count(r"\textbf{50.0}") == 4  # R in both sets and both lengths
 
 

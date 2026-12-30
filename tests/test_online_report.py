@@ -10,7 +10,7 @@ import pytest
 
 from recall import analyze, data, dialogue, online_report, runs
 from recall.dialogue import MULTIWOZ, SGD
-from recall.online_report import C, R, Benchmark, Dialogues, Edits, numbers, pick
+from recall.online_report import C, LAST, R, WHOLE, Benchmark, Dialogues, Edits, numbers, pick
 from test_checks import gpt2  # noqa: F401, a fixture
 from test_online import FIELDS, SERVICES, talks
 from test_recall import POOLS, small  # noqa: F401, a fixture
@@ -153,11 +153,16 @@ def test_each_training_length_has_its_own_runs_and_report(study, monkeypatch, tm
     with pytest.raises(SystemExit, match="No run of Residual Coconut"):  # the run of three epochs does not count
         online_report.main()
     study(SGD, R, 17, lambda d, t, s, gold: gold, "_6ep")
+    study(SGD, LAST, 17, lambda d, t, s, gold: {}, "_6ep")
     online_report.main()
     out = tmp_path / "results" / "recall" / "online_memory"
     text = (out / "six_epochs" / "test" / "report.md").read_text()
-    assert "test sets, 6 epochs" in text and "1 of 30 runs are scored" in text and "(../../DESIGN.md)" in text and not (out / "test").exists()
-    assert [r["score"] for r in csv.DictReader((out / "six_epochs" / "test" / "curves.csv").open())] == ["25.0", "50.0"]
+    assert "test sets, 6 epochs" in text and "2 of 38 runs are scored" in text and "(../../DESIGN.md)" in text and not (out / "test").exists()
+    assert [r["score"] for r in csv.DictReader((out / "six_epochs" / "test" / "curves.csv").open())] == ["25.0", "50.0"] * 2
+    assert "| *Reference: last exchange only* | – | – | 22.2 [" in text and "+77.8 [" in text and "SGD Whole dialogue seed 17" in text  # two of nine frames are empty
+    assert text.count("Reference:") == 2 and "The two references have no memory" in text  # in the first table, not in the one with the decision rule
+    short, long = (Benchmark(SGD, "test", epochs) for epochs in online_report.LENGTHS)
+    assert {arm for arm, _ in short.folders} == set(online_report.ARMS) and {arm for arm, _ in long.folders} == {*online_report.ARMS, LAST, WHOLE}
     folders = {epochs: Edits(epochs).folders for epochs in online_report.LENGTHS}
     assert {path.parts[-4] for path in folders[6].values()} == {"series_6ep"} and folders[3][C, 17].parts[-4] == "series" and folders[3]["online_rmt", 17].parts[-4] == "series_online"
 

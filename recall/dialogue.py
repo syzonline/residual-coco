@@ -8,6 +8,9 @@ downloads both releases at pinned commits.
 The writer gets the first user utterance, and at every later user turn the system utterance before it and that user turn, both with their
 speaker. Nothing else reaches it: no service, dialogue act, API result, label or question. A question names the service and the field. All
 questions of a turn are read from the memory after that turn. A field without a value has the answer `none`.
+
+Two references keep no memory between the turns. At every user turn they write a new vector: `last_exchange` from what the others get at this turn,
+`whole_dialogue` from everything that has been said so far.
 """
 
 import json
@@ -21,6 +24,7 @@ from backbone import load_tokenizer
 from config import find_asset, find_model, write_rows
 from recall import data
 from recall.data import SPLITS, Episode, Query, pad_rows, read_side
+from recall.model import REFERENCES
 from recall.text import ANSWER_LIMIT, ASK
 from third_party.schema_guided_dst import metrics
 
@@ -179,10 +183,21 @@ def turn_text(turn):
     return f"User: {turn['user']}" if turn["system"] is None else f"System: {turn['system']}\nUser: {turn['user']}"
 
 
-def dialogue_episodes(tok, task, rows, fields):
+def heard(said, t, arm, newline):
+    """(document, events) of the writer at a user turn, with t turns before it. The references have no events, only one write. The longest dialogue
+    of both releases has 998 tokens, so all of it fits into one pass."""
+    if arm == "last_exchange":
+        return said[t], {}
+    if arm == "whole_dialogue":
+        return said[0] + [token for later in said[1 : t + 1] for token in newline + later], {}
+    return said[0], {i: said[i] for i in range(1, t + 1)}
+
+
+def dialogue_episodes(tok, task, rows, fields, arm=None):
     """One list per dialogue with an episode for every user turn t. Each is a prefix of the same stream: the first utterance is its document, and
-    transition t brings user turn t + 1. Its queries are all fields of the services of turn t, which are its last turn's."""
-    encoded = iter(tok([turn_text(t) for row in rows for t in row["turns"]])["input_ids"])
+    transition t brings user turn t + 1. Its queries are all fields of the services of turn t, which are its last turn's. `arm` only matters for the
+    references, whose episodes have a text of their own instead."""
+    encoded, newline = iter(tok([turn_text(t) for row in rows for t in row["turns"]])["input_ids"]), tok("\n")["input_ids"]
 
     @lru_cache(maxsize=None)
     def question(split, service, field):
@@ -195,10 +210,11 @@ def dialogue_episodes(tok, task, rows, fields):
     out = []
     for row in rows:
         said, split = [next(encoded) for _ in row["turns"]], row["split"]
-        out.append([Episode(f"{row['id']}-{turn['index']}", row["id"], split, task, said[0],
+        writes = [heard(said, t, arm, newline) for t in range(len(said))]
+        out.append([Episode(f"{row['id']}-{turn['index']}", row["id"], split, task, document,
                             [query(split, service, field, state[field][0] if field in state else NONE)
                              for service, state in turn["frames"].items() for field in fields[split][service]["questions"]],
-                            {i: said[i] for i in range(1, t + 1)}, meta={"turn": turn["index"]}) for t, turn in enumerate(row["turns"])])
+                            events, meta={"turn": turn["index"]}) for (document, events), turn in zip(writes, row["turns"])])
     return out
 
 
@@ -208,9 +224,10 @@ def turns_of(episode):
 
 def write_parts(chunk, limit):
     """Prefixes in parts of at most `limit` padded writer tokens, the ones with most turns first. In a part, each turn is as wide as its longest text,
-    and only the prefixes that have this turn take part in it."""
+    and only the prefixes that have this turn take part in it. If all of them have a single write, the ones with most tokens come first."""
     part, rows, widths = [], [], []
-    for e in sorted(chunk, key=turns_of, reverse=True):
+    size = turns_of if any(e.events for e in chunk) else lambda e: len(e.document)
+    for e in sorted(chunk, key=size, reverse=True):
         sizes = [len(e.document) + 1, *(len(e.events[t]) + 1 for t in range(1, turns_of(e)))]
         if not part:
             rows, widths = [0] * len(sizes), [0] * len(sizes)

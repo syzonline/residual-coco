@@ -23,6 +23,7 @@ from rollout import RULES, State, next_state, step_alpha
 CARRY_ARMS = ("coconut", "residual", "residual_step_decay", "residual_first")
 BLEND_ARMS = ("gated_blend", "fixed_blend")
 ONLINE_ARMS = ("online_rmt", *BLEND_ARMS)  # baselines of the online study. One vector as well, but each with a transition of its own
+REFERENCES = ("last_exchange", "whole_dialogue")  # no rules, but the two ends of the online study: every user turn is a write of its own. `state` only
 ACCESS = {  # which arms exist under which access condition
     "full": ("direct", "question_only", "pause", *CARRY_ARMS),
     "slot_kv": ("pause", "gist", *CARRY_ARMS),
@@ -39,7 +40,7 @@ class Method:
     mix: float = 0.5  # weight of the new vector in the fixed blend. With 1 it is Coconut
 
     def __post_init__(self):
-        if self.arm not in ACCESS[self.access]:
+        if self.arm not in ACCESS[self.access] + (REFERENCES if self.access == "state" else ()):
             raise ValueError(f"{self.arm} is not defined under {self.access} access")
 
     @property

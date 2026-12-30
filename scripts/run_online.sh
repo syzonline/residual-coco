@@ -3,6 +3,7 @@
 # Rerun the same command after an interruption: finished work is skipped.
 #   bash scripts/run_online.sh prepare                              # both releases at pinned commits, their records, the new Series documents
 #   GPUS=0 SEEDS="17" bash scripts/run_online.sh train              # every arm on both dialogue sets and the Series baselines, validation only
+#   EPOCHS=6 GPUS=0 SEEDS="17 29 43" bash scripts/run_online.sh references   # two models without a rule: the last exchange only, the whole dialogue read again
 #   bash scripts/run_online.sh check                                # alignment, leakage, writes, scorers, selection, blends, paired events
 #   GPUS=0 SEEDS="17 29 43" bash scripts/run_online.sh test         # the test sets, once the epoch of every run is chosen
 #   bash scripts/run_online.sh report                               # tables from saved predictions, no GPU
@@ -26,10 +27,11 @@ pinned() {  # dataset folder, one file in it, all files that are read, SHA-256 o
   [ "$(cd "$folder" && export LC_ALL=C && cat $3 | sha256sum | cut -d' ' -f1)" = "$4" ] || { echo "$folder is not the pinned release"; exit 1; }
 }
 
-online() {  # "study access arm" of every run of the comparison, with the two reused ones
+online() {  # "study access arm" of every run of the comparison, with the two reused ones or the references
   local study
   for study in $ALL; do cells $study arms | sed "s/^/$study /"; done
-  [ $EPOCHS != 3 ] || printf 'series state %s\n' coconut residual
+  if [ $EPOCHS = 3 ]; then printf 'series state %s\n' coconut residual
+  else for study in $REFERRED; do cells $study references | sed "s/^/$study /"; done; fi
 }
 
 SEEDS=${SEEDS:-17}
@@ -40,6 +42,7 @@ case $EPOCHS in
   *) echo "EPOCHS is 3 or 6"; exit 1 ;;
 esac
 STUDIES=${STUDIES:-$ALL}
+REFERRED="sgd_6ep multiwoz24_6ep"   # the studies that have references
 runs=${RC_WORKSPACE:-workspace}/runs/recall
 case ${1:-} in
   prepare)
@@ -59,6 +62,7 @@ case ${1:-} in
     [ -e "${RC_WORKSPACE:-workspace}/records/recall/series/test.jsonl" ] || python -m recall.data
     python -m recall.data fresh ;;
   train) for seed in $SEEDS; do for study in $STUDIES; do cells "$study" arms | train_cells "$study" "$seed"; done; done | python scripts/pool.py ;;
+  references) for seed in $SEEDS; do for study in $REFERRED; do cells "$study" references | train_cells "$study" "$seed"; done; done | python scripts/pool.py ;;
   check) for seed in $SEEDS; do python scripts/check_online.py --seed $seed --epochs $EPOCHS; done ;;
   test)
     unfinished=$(for seed in $SEEDS; do online | while read -r study access arm; do
@@ -68,5 +72,5 @@ case ${1:-} in
       case $study in series*) split=fresh ;; *) split=test ;; esac
       echo "$access $arm" | score "$study" "$seed" $split; done; done | python scripts/pool.py ;;
   report) python -m recall.online_report --epochs $EPOCHS ;;
-  *) sed -n '2,13p' "$0"; exit 1 ;;
+  *) sed -n '2,14p' "$0"; exit 1 ;;
 esac
