@@ -27,13 +27,14 @@ Decision rule of the brief: a consistent advantage needs a gain at every seed an
 
 ## Dialogue breakdown
 
-Qualifying: the turn keeps a filled field, fills one that never had a value, and changes nothing else. Kept, new and changed fields are averaged within a turn or frame first. Filled and empty fields are those with and without a value in the reference.
+Qualifying: the turn keeps a filled field, fills one that never had a value, and changes nothing else. Kept, new and changed fields are averaged within a turn or frame first. Filled and empty fields are those with and without a value in the reference. The score of the filled fields on SGD is the official average goal accuracy, and slot accuracy counts all 30 fields of a MultiWOZ turn.
 
 | benchmark | subset | score | units | dialogues | R | C | RMT-1 | Gated blend | Fixed blend |
 |---|---|---|---|---|---|---|---|---|---|
 | MultiWOZ 2.4 | all user turns | JGA | 7,374 | 1,000 | 36.9 [35.4, 38.5]<br>37.2 / 37.5 / 36.0 | 33.9 [32.6, 35.3]<br>34.9 / 34.6 / 32.3 | 33.4 [32.0, 34.8]<br>33.6 / 34.0 / 32.6 | 37.2 [35.7, 38.8]<br>37.1 / 37.3 / 37.3 | 35.5 [34.0, 37.0]<br>35.8 / 34.8 / 35.9 |
 | MultiWOZ 2.4 | all user turns | filled fields | 7,275 | 1,000 | 81.6 [80.8, 82.4]<br>82.2 / 81.9 / 80.7 | 78.8 [78.1, 79.6]<br>80.8 / 79.1 / 76.6 | 78.9 [78.1, 79.7]<br>78.9 / 79.5 / 78.5 | 82.2 [81.4, 82.9]<br>82.5 / 82.3 / 81.6 | 80.3 [79.6, 81.1]<br>80.8 / 79.3 / 80.9 |
 | MultiWOZ 2.4 | all user turns | empty fields | 7,374 | 1,000 | 99.1 [99.0, 99.2]<br>99.0 / 99.1 / 99.2 | 98.7 [98.7, 98.8]<br>98.3 / 98.8 / 99.2 | 98.5 [98.4, 98.7]<br>98.6 / 98.4 / 98.6 | 99.1 [99.0, 99.2]<br>99.1 / 99.2 / 99.1 | 99.0 [98.9, 99.1]<br>99.0 / 99.1 / 99.0 |
+| MultiWOZ 2.4 | all user turns | slot accuracy | 7,374 | 1,000 | 95.2 [95.0, 95.4]<br>95.2 / 95.2 / 95.1 | 94.2 [94.0, 94.5]<br>94.3 / 94.3 / 94.1 | 94.1 [93.8, 94.3]<br>94.1 / 94.1 / 94.1 | 95.4 [95.2, 95.6]<br>95.5 / 95.4 / 95.2 | 94.8 [94.6, 95.1]<br>94.9 / 94.7 / 94.9 |
 | MultiWOZ 2.4 | qualifying | JGA | 3,562 | 989 | 30.7 [29.0, 32.5]<br>31.4 / 31.4 / 29.4 | 28.0 [26.4, 29.7]<br>29.4 / 29.4 / 25.3 | 27.2 [25.6, 28.9]<br>27.4 / 28.4 / 25.9 | 31.0 [29.2, 32.8]<br>31.2 / 30.7 / 31.0 | 29.0 [27.3, 30.7]<br>29.3 / 28.0 / 29.8 |
 | MultiWOZ 2.4 | qualifying | kept fields | 3,562 | 989 | 84.2 [83.3, 85.1]<br>84.8 / 84.4 / 83.5 | 81.4 [80.4, 82.3]<br>83.1 / 81.7 / 79.4 | 81.6 [80.7, 82.5]<br>81.8 / 82.0 / 80.9 | 84.2 [83.3, 85.1]<br>84.5 / 84.2 / 83.8 | 83.2 [82.3, 84.1]<br>83.1 / 83.0 / 83.5 |
 | MultiWOZ 2.4 | qualifying | new fields | 3,562 | 989 | 70.6 [69.5, 71.8]<br>72.0 / 70.9 / 68.9 | 71.3 [70.2, 72.4]<br>74.3 / 72.6 / 67.1 | 71.3 [70.1, 72.4]<br>70.9 / 72.7 / 70.2 | 73.0 [72.0, 74.1]<br>73.5 / 72.8 / 72.8 | 69.6 [68.4, 70.7]<br>71.0 / 66.2 / 71.6 |
@@ -53,6 +54,7 @@ Qualifying: the turn keeps a filled field, fills one that never had a value, and
 | MultiWOZ 2.4 | all user turns | JGA | 7,374 | 1,000 | +3.0 [2.2, 3.7]<br>+2.3 / +2.9 / +3.7 | +3.5 [2.7, 4.3]<br>+3.6 / +3.5 / +3.4 | -0.3 [-1.0, 0.4]<br>+0.1 / +0.1 / -1.3 | +1.4 [0.7, 2.1]<br>+1.4 / +2.7 / +0.1 |
 | MultiWOZ 2.4 | all user turns | filled fields | 7,275 | 1,000 | +2.8 [2.4, 3.2]<br>+1.4 / +2.8 / +4.1 | +2.7 [2.3, 3.1]<br>+3.3 / +2.4 / +2.3 | -0.5 [-0.9, -0.2]<br>-0.3 / -0.4 / -0.9 | +1.3 [0.9, 1.6]<br>+1.3 / +2.6 / -0.1 |
 | MultiWOZ 2.4 | all user turns | empty fields | 7,374 | 1,000 | +0.3 [0.3, 0.4]<br>+0.7 / +0.3 / +0.0 | +0.5 [0.5, 0.6]<br>+0.4 / +0.6 / +0.6 | -0.0 [-0.1, 0.0]<br>-0.1 / -0.1 / +0.1 | +0.1 [0.0, 0.1]<br>-0.0 / -0.0 / +0.2 |
+| MultiWOZ 2.4 | all user turns | slot accuracy | 7,374 | 1,000 | +0.9 [0.8, 1.0]<br>+0.9 / +0.9 / +1.0 | +1.1 [1.0, 1.2]<br>+1.1 / +1.1 / +1.1 | -0.2 [-0.3, -0.1]<br>-0.3 / -0.2 / -0.1 | +0.3 [0.3, 0.4]<br>+0.3 / +0.5 / +0.2 |
 | MultiWOZ 2.4 | qualifying | JGA | 3,562 | 989 | +2.7 [1.8, 3.6]<br>+2.0 / +2.0 / +4.1 | +3.5 [2.5, 4.5]<br>+4.0 / +3.1 / +3.5 | -0.2 [-1.2, 0.7]<br>+0.1 / +0.7 / -1.6 | +1.7 [0.8, 2.6]<br>+2.1 / +3.5 / -0.4 |
 | MultiWOZ 2.4 | qualifying | kept fields | 3,562 | 989 | +2.8 [2.3, 3.4]<br>+1.6 / +2.8 / +4.1 | +2.6 [2.1, 3.2]<br>+3.0 / +2.4 / +2.5 | +0.1 [-0.3, 0.5]<br>+0.3 / +0.2 / -0.3 | +1.0 [0.6, 1.4]<br>+1.7 / +1.4 / -0.1 |
 | MultiWOZ 2.4 | qualifying | new fields | 3,562 | 989 | -0.7 [-1.6, 0.2]<br>-2.2 / -1.7 / +1.8 | -0.6 [-1.5, 0.2]<br>+1.1 / -1.8 / -1.3 | -2.4 [-3.1, -1.7]<br>-1.5 / -1.9 / -3.8 | +1.0 [0.3, 1.8]<br>+1.0 / +4.8 / -2.7 |
@@ -131,4 +133,4 @@ What a filled field got as an answer, in percent of all such fields. This table 
 | SGD | Fixed blend | 29 | scored | bf16 | 10bfc70 | 0 | 44.9 / 53.9 / 56.8 | 3 | 7734 | 1.47 | 12.90 | 24363 | 30.89 | 151724 | 2 | 0 |
 | SGD | Fixed blend | 43 | scored | bf16 | 10bfc70 | 0 | 45.0 / 54.2 / 57.5 | 3 | 7734 | 1.66 | 12.80 | 24363 | 30.89 | 151724 | 2 | 0 |
 
-Files: [scores.csv](scores.csv) and [differences.csv](differences.csv) hold every number, also by user turn, by age, by answer and by load. [predictions_multiwoz24.jsonl.xz](predictions_multiwoz24.jsonl.xz), [predictions_sgd.jsonl.xz](predictions_sgd.jsonl.xz) hold the answers of every run with the IDs of the release.
+Files: [scores.csv](scores.csv) and [differences.csv](differences.csv) hold every number, also by user turn, by age, by answer and by load. [curves.csv](curves.csv) has the development scores by epoch. [predictions_multiwoz24.jsonl.xz](predictions_multiwoz24.jsonl.xz), [predictions_sgd.jsonl.xz](predictions_sgd.jsonl.xz) hold the answers of every run with the IDs of the release.

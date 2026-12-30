@@ -14,6 +14,11 @@ MultiWOZ 2.4,all user turns,empty fields,7374,1000,C,3,98.7499,98.6501,98.8478,9
 MultiWOZ 2.4,all user turns,empty fields,7374,1000,RMT-1,3,98.5452,98.436,98.6522,98.6387,98.4404,98.5564
 MultiWOZ 2.4,all user turns,empty fields,7374,1000,Gated blend,3,99.1204,99.0418,99.1964,99.1182,99.1765,99.0666
 MultiWOZ 2.4,all user turns,empty fields,7374,1000,Fixed blend,3,99.0254,98.939,99.1082,99.0163,99.083,98.977
+MultiWOZ 2.4,all user turns,slot accuracy,7374,1000,R,3,95.1829,94.9674,95.3927,95.2079,95.2156,95.1252
+MultiWOZ 2.4,all user turns,slot accuracy,7374,1000,C,3,94.2397,94.0046,94.4649,94.3274,94.2962,94.0955
+MultiWOZ 2.4,all user turns,slot accuracy,7374,1000,RMT-1,3,94.094,93.8492,94.3356,94.128,94.0919,94.062
+MultiWOZ 2.4,all user turns,slot accuracy,7374,1000,Gated blend,3,95.3732,95.1709,95.5699,95.5067,95.401,95.212
+MultiWOZ 2.4,all user turns,slot accuracy,7374,1000,Fixed blend,3,94.8431,94.6221,95.0629,94.9141,94.6705,94.9449
 MultiWOZ 2.4,qualifying,JGA,3562,989,R,3,30.7412,28.9781,32.5237,31.3869,31.443,29.3936
 MultiWOZ 2.4,qualifying,JGA,3562,989,C,3,28.0367,26.3628,29.7001,29.3936,29.4217,25.2948
 MultiWOZ 2.4,qualifying,JGA,3562,989,RMT-1,3,27.2319,25.6142,28.8648,27.4003,28.3829,25.9124
