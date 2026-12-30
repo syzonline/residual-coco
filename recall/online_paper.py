@@ -16,7 +16,7 @@ from recall.dialogue import MULTIWOZ, SGD
 from recall.online_report import AGES, ARMS, C, FIXED, GATED, KINDS, LAST, LENGTHS, LOOK, OTHERS, R, RMT, SHORT, TITLE, TURNS, UNIT, WHOLE, label, pick, report_folder
 
 NAME = {R: r"\textbf{Residual Coconut}", C: "Coconut", RMT: "RMT-1", GATED: "Gated blend", FIXED: "Fixed blend", LAST: "Last exchange only", WHOLE: "Whole dialogue"}
-GREY = {LAST: dict(color="#9a9a9a", marker="x", linestyle=(0, (1, 1.5))), WHOLE: dict(color="#4d4d4d", marker="+")}  # the references, which are no update rules
+GREY = {LAST: dict(color="#8a8a8a", marker="", linestyle=(0, (1, 1.2))), WHOLE: dict(color="#4d4d4d", marker="")}  # the references, which are no update rules
 SETS, SERIES = (MULTIWOZ, SGD), "series"
 MAIN, SHORTER = LENGTHS[::-1]
 T_TWO = 4.302653  # 97.5% point of the t distribution with two degrees of freedom, for three seeds
@@ -259,7 +259,7 @@ def finish(fig, folder, name, arms=ARMS):
 
     order = [a for a in (C, R, RMT, GATED, FIXED, LAST, WHOLE) if a in arms]
     plain = {**NAME, R: "Residual Coconut"}
-    fig.legend(handles=[Line2D([], [], label=plain[a], **LINE | (LOOK | GREY)[a]) for a in order], loc="outside lower center", ncols=min(5, len(order)), frameon=False, fontsize=8.5)
+    fig.legend(handles=[Line2D([], [], label=plain[a], **LINE | (LOOK | GREY)[a]) for a in order], loc="outside lower center", ncols=len(order) if len(order) <= 5 else 4, frameon=False, fontsize=8.5)
     for kind in ("pdf", "png"):
         fig.savefig(folder / f"{name}.{kind}", dpi=200)
     plt.close(fig)

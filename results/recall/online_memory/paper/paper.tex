@@ -30,7 +30,7 @@ Coconut \citep{hao2025coconut} lets a language model reason in its hidden space.
 
 A system that runs for a long time cannot keep everything. If the cache is dropped and only the state survives, whatever an update loses is gone, and the update rule decides what the model remembers. Dialogue state tracking is a natural test for this. The user of a booking system gives constraints over many turns, and most of them stay valid. A user turn in the test set of MultiWOZ~2.4 \citep{ye2022multiwoz24} has 5.7 filled fields on average, and only 1.1 of them are new. A memory has to keep the old values, write the new ones, and replace the few that change.
 
-We study the smallest such memory: one vector of the width of the model. It is updated once per user turn, with no cache, no dialogue history and no text of earlier answers. All fields of the dialogue state are then read from this vector alone (Figure~\ref{fig:stream}). In this setting we compare Coconut with \emph{Residual Coconut}, which adds what the network computes in a step to the old raw state, in the way a residual connection adds the output of a layer to its input \citep{he2016resnet}. The rule has no parameters. We also compare it with three other ways to update one vector: a recurrent memory token \citep{bulatov2022rmt}, a learned gate, and a plain average. Everything else is the same for all five rules, from the pretrained weights and the order of the training examples to the reader and the choice of the training epoch.
+We study the smallest such memory: one vector of the width of the model. It is updated once per user turn, with no cache, no dialogue history and no text of earlier answers. All fields of the dialogue state are then read from this vector alone (Figure~\ref{fig:stream}). In this setting we compare Coconut with \emph{Residual Coconut}, which adds what the network computes in a step to the old raw state, in the way a residual connection adds the output of a layer to its input \citep{he2016resnet}. The rule has no parameters. We also compare it with three other ways to update one vector: a recurrent memory token \citep{bulatov2022rmt}, a learned gate, and a plain average. Everything else is the same for all five rules, from the pretrained weights and the order of the training examples to the reader and the choice of the training epoch. Two reference models without a memory show what the stored vector is worth. One sees only the last exchange, the other reads the whole dialogue again at every turn.
 
 \pending{findings in three or four sentences}
 
@@ -109,6 +109,11 @@ Every update stays in the memory with full weight. This protects what was writte
 
 RMT-1 is the Recurrent Memory Transformer with one memory token that is read in front of the new text and written behind it. It costs one more input token per write. The gate adds 1,180,416 parameters, about 1\% of the model. It starts at $W=0$ and $b=0$, so the gated blend begins as the fixed one. With $g_t=1$ both blends are Coconut. The other rules have no parameters of their own.
 
+\subsection{Two reference models without a memory}
+\label{sec:references}
+
+Two further models have no update rule, because they pass nothing on from turn to turn. At every user turn they write a new vector behind the marker that otherwise opens a dialogue. \emph{Last exchange only} writes it from the text $e_t$ alone, \emph{whole dialogue} from $e_1,\dots,e_t$ in one pass. No dialogue is longer than 998 tokens, so all of it fits into the 1,024 positions of GPT-2. The reader, its questions and the training are the same as for the five rules. The first model shows how much can be answered without any memory. The second shows how much one vector can hold if the history is still there when it is written. It also answers from a single vector, so it is the upper end for our reader and not a competitive tracker.
+
 \subsection{Training}
 
 Every user turn of every dialogue is one training example: the dialogue up to this turn is written into the vector, and all fields of the turn are asked. The loss is the cross-entropy of the answer tokens, including the end-of-text token. For a batch of examples $i$ with question sets $Q_i$ it is
@@ -164,7 +169,7 @@ All weights of GPT-2 small \citep{radford2019gpt2} are trained for six epochs wi
 
 We report differences between Residual Coconut and each other rule, paired by dialogue. The 95\% intervals come from 10,000 bootstrap samples of whole dialogues \citep{koehn2004bootstrap, dror2018significance}, or of documents within each size for Series. All rules and seeds of a dialogue stay together. These intervals hold for the trained models. How much the result depends on the training run is shown by the three seeds and by a $t$ interval over them (Appendix~\ref{app:seeds}).
 
-The comparison, its scores and its decision rule were fixed before the first run. We call an advantage \emph{consistent} if it holds on both dialogue benchmarks at every seed and both intervals exclude zero. The study was first run with three epochs. All dialogue models were then best after their last epoch, so we trained every model again for six. Before these runs we wrote down that their test scores would be the main result, whatever they are, together with nine predictions (Appendix~\ref{app:predictions}). The test sets have therefore been scored twice, once for each training length. No setting, epoch or rule was chosen with a test score.
+The comparison, its scores and its decision rule were fixed before the first run. We call an advantage \emph{consistent} if it holds on both dialogue benchmarks at every seed and both intervals exclude zero. The study was first run with three epochs. All dialogue models were then best after their last epoch, so we trained every model again for six. Before these runs we wrote down that their test scores would be the main result, whatever they are, together with nine predictions (Appendix~\ref{app:predictions}). The two reference models were added while the first of these runs were training. They have no part in the decision rule, and three more predictions about them were written before their first run. The test sets have therefore been scored twice, once for each training length. No setting, epoch or rule was chosen with a test score.
 
 \section{Results}
 
@@ -173,25 +178,27 @@ The comparison, its scores and its decision rule were fixed before the first run
 \begin{table}[t]
 \centering\small
 \input{tables/main}
-\caption{Joint goal accuracy on the complete test sets in percent, mean of three seeds, and the difference between Residual Coconut and each other rule in points with its 95\% interval over dialogues. $^*$ All three seeds have the same sign and the interval excludes zero. Six epochs are the main result, three epochs the shorter training.}
+\caption{Joint goal accuracy on the complete test sets in percent, mean of three seeds, and the difference between Residual Coconut and each other rule in points with its 95\% interval over dialogues. $^*$ All three seeds have the same sign and the interval excludes zero. Six epochs are the main result, three epochs the shorter training. The reference models (Section~\ref{sec:references}) pass nothing on between the turns.}
 \label{tab:main}
 \end{table}
 
 \pending{text on the main table}
 
+\pending{how far each rule gets from the last exchange to the whole dialogue}
+
 \subsection{What each rule keeps, writes and replaces}
 
 \begin{table}[t]
-\centering\small
+\centering\footnotesize\setlength\tabcolsep{4.2pt}
 \input{tables/breakdown}
-\caption{Where the scores come from (six epochs, percent right). Kept and new fields are scored in turns that keep a filled field, fill a new one and change nothing else, changed fields in all turns. Each score is averaged within a turn first. The best mean of a row is bold, and the star is as in Table~\ref{tab:main}.}
+\caption{Where the scores come from (six epochs, percent right). Kept and new fields are scored in turns that keep a filled field, fill a new one and change nothing else, changed fields in all turns. Each score is averaged within a turn first. The best of the five rules is bold, and the star is as in Table~\ref{tab:main}. The outer columns are the two reference models without a memory.}
 \label{tab:breakdown}
 \end{table}
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\linewidth]{figures/age}
-\caption{Top: filled fields that are right, by the number of writes since their value was set. Bottom: lead of Residual Coconut over each other rule in joint goal accuracy, by user turn. Six epochs, mean of three seeds, bars are 95\% intervals over dialogues.}
+\caption{Top: filled fields that are right, by the number of writes since their value was set, in grey for the two reference models. Bottom: lead of Residual Coconut over each other rule in joint goal accuracy, by user turn. Six epochs, mean of three seeds, bars are 95\% intervals over dialogues.}
 \label{fig:age}
 \end{figure}
 
@@ -262,7 +269,7 @@ All results are for GPT-2 small and one vector. Larger models or several vectors
 
 \paragraph{Input and output.} Every pass starts at position zero with an empty cache. The stored vector has 768 numbers in 32-bit precision. Answers are decoded greedily with at most 32 tokens, and the longest reference has 21. \pending{largest numbers of cut and malformed answers}
 
-\paragraph{Training.} The learning rate rises linearly over the first 133 (MultiWOZ), 387 (SGD) or 234 (Series) updates and stays constant. Six epochs are 5,328, 15,468 and 9,378 updates. The dialogue models start from the pretrained GPT-2 with two new marker embeddings that are the same for all rules. Passes run in bfloat16 with 32-bit weights and states, and the Series runs of seed 43 \pending{check precision} in 32 bits. If epochs tie on the development score, the lower answer loss decides, then the earlier epoch.
+\paragraph{Training.} The learning rate rises linearly over the first 133 (MultiWOZ), 387 (SGD) or 234 (Series) updates and stays constant. Six epochs are 5,328, 15,468 and 9,378 updates. The dialogue models start from the pretrained GPT-2 with two new marker embeddings that are the same for all rules. Passes run in bfloat16 with 32-bit weights and states, and the Series runs of seed 43 \pending{check precision} in 32 bits. If epochs tie on the development score, the lower answer loss decides, then the earlier epoch. The reference models see the same turns in the same batches, with the same number of updates.
 
 \paragraph{Checks before the test.} On the trained models of every seed we checked that references line up with the releases, that a later utterance never changes an earlier memory or answer, that a turn with two services is written once, that the blends with all weight on the new vector equal Coconut, and that both versions of a Series document end with the same event. The saved answers reproduce the score and the loss that chose each epoch. The official SGD program gives exactly our score for all runs. A separate program that reads only the released files and the saved answers recomputed all scores and intervals.
 
@@ -300,7 +307,7 @@ All results are for GPT-2 small and one vector. Larger models or several vectors
 \begin{table}[h]
 \centering\small
 \resizebox{\linewidth}{!}{\input{tables/predictions}}
-\caption{The nine predictions for six epochs, written before the first of these runs. A prediction holds if all three seeds have the predicted sign and the interval excludes zero. ``By less'' refers to the lead with three epochs.}
+\caption{The predictions for six epochs. Numbers 1 to 9 were written before the first of these runs, 10 to 12 before the first run of a reference model, which has no counterpart with three epochs. A prediction holds if all three seeds have the predicted sign and the interval excludes zero. ``By less'' refers to the lead with three epochs.}
 \label{tab:predictions}
 \end{table}
 
@@ -311,7 +318,7 @@ All results are for GPT-2 small and one vector. Larger models or several vectors
 \begin{table}[h]
 \centering\small
 \input{tables/cost}
-\caption{Added parameters, input tokens of the writer per later write, and hours of training per run (six epochs, three runs side by side on one RTX 4090).}
+\caption{Added parameters, input tokens of the writer at a user turn after the first, and hours of training per run (six epochs, three runs side by side on one RTX 4090).}
 \label{tab:cost}
 \end{table}
 
