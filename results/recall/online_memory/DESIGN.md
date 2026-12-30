@@ -162,3 +162,34 @@ TF32 is now on in BF16 runs and off in FP32 runs, in training and in scoring. Th
 **Test, 2026-12-29.** The same checks pass with the models of seeds 29 and 43 ([checks_29.json](checks_29.json), [checks_43.json](checks_43.json)). The chosen epochs of all 45 runs were then written down with their checksums, and only after that the test sets were scored, once. Nothing was changed in between. The results are in [SUMMARY.md](SUMMARY.md).
 
 **Exploratory numbers, 2026-12-29, after the test.** `scripts/explore_online.py` looks at three questions that came up while reading the test results: how much the differences depend on the training run, how well new values are written late in a dialogue, and which share of the vector comes from the latest write. They had no predictions, are kept apart in [exploratory.md](exploratory.md) and change no score and no decision.
+
+## Longer training: plan of 2026-12-29, written before its first run
+
+**Why.** Three epochs do not settle the comparison. All 30 dialogue runs and 14 of the 15 Series runs were best after their last epoch, and on the development sets the lead of R over C was shrinking. The user asked for the full comparison at a length that a paper can report.
+
+**What changes.** Every run trains for six epochs instead of three. This holds for all 45 cells: five arms, three seeds, both dialogue sets and the Series, where C and R are trained again as well. The learning rate is constant after the warm-up, and the warm-up keeps its number of updates. So the first three epochs of a run repeat the finished run with three epochs, and the development scores show whether they do.
+
+**What stays.** Data, order of the examples, start weights, arms, reader, batch size, learning rate, choice of the epoch on the development set, scorers, intervals and decision rule. Nothing is tuned again, for any arm.
+
+**What counts.**
+
+- The test scores of the six-epoch models become the main result of the study, whatever they are. The three-epoch scores stay in the report as the shorter training.
+- The decision rule of the brief is applied to the six-epoch scores.
+- This is the second time that the test sets are scored. The new length comes from the development curves, but the test scores of the shorter training were known when it was set, and the report will say so. Nothing is chosen by a test score. The test sets are scored once more after all 45 epochs are chosen and all checks have passed.
+- Six epochs are fixed. If many runs are again best after the last one, the report says that they may not be finished. Their optimizer states are kept, so the training could go on.
+
+**Added to the report,** without a part in the decision: slot accuracy on MultiWOZ and the official average goal accuracy on SGD, which other work reports as well, the development scores by epoch, and for every main difference a t interval over the three seeds.
+
+**Predictions for six epochs.** As before, one counts as supported if the paired interval excludes zero and every seed has the same sign.
+
+| # | Contrast | Test, three epochs | Six epochs | Reason |
+|---|---|---|---|---|
+| 1 | R − C, MultiWOZ JGA | +3.1 | R higher, by less | C is catching up, but every write still replaces its vector |
+| 2 | R − C, SGD JGA | +1.1 | Open | Small already, and very different between seeds |
+| 3 | R − RMT-1, JGA | +3.7 / +1.6 | R higher on MultiWOZ, by less. Open on SGD | RMT-1 gained most in the last epoch |
+| 4 | R − gated blend, JGA | −0.8 / −2.0 | R lower on both | The gate can keep and replace single coordinates |
+| 5 | R − fixed blend, JGA | +1.7 / −1.2 | Same signs | No reason for a change |
+| 6 | R − C, kept fields | +2.3 / +1.9 | R higher on both | Longer training does not change what the rule keeps |
+| 7 | R − C, changed fields | −5.7 / −3.0 | R lower on both | The old value stays in the sum |
+| 8 | Series, five different facts, H × E | R highest | R above C, RMT-1 and the fixed blend. Open against the gated blend | Only 1.5 points ahead of the gated blend |
+| 9 | Series, one fact five times, last value | R lowest | R below C and RMT-1 | As 7 |

@@ -6,10 +6,11 @@
 #   bash scripts/run_online.sh check                                # alignment, leakage, writes, scorers, selection, blends, paired events
 #   GPUS=0 SEEDS="17 29 43" bash scripts/run_online.sh test         # the test sets, once the epoch of every run is chosen
 #   bash scripts/run_online.sh report                               # tables from saved predictions, no GPU
-# Coconut and Residual Coconut of the Series, and the warm-up of its baselines, come from the earlier study:
+# EPOCHS=6 in front of train, check, test and report does the same for the longer training, where Coconut and Residual Coconut of the Series run as well.
+# Coconut and Residual Coconut of the Series with three epochs, and the warm-up of every Series run, come from the earlier study:
 #   GPUS=0 SEEDS="17 29 43" bash scripts/run_recall.sh start
 #   GPUS=0 SEEDS="17 29 43" STUDIES=series bash scripts/run_recall.sh confirm
-# Three runs fit side by side on a card with 48 GB: GPUS=0,0,0. STUDIES="sgd" limits train to some of multiwoz24, sgd and series_online.
+# Three runs fit side by side on a card with 48 GB: GPUS=0,0,0. STUDIES="sgd" limits train to some studies.
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
@@ -25,14 +26,20 @@ pinned() {  # dataset folder, one file in it, all files that are read, SHA-256 o
   [ "$(cd "$folder" && export LC_ALL=C && cat $3 | sha256sum | cut -d' ' -f1)" = "$4" ] || { echo "$folder is not the pinned release"; exit 1; }
 }
 
-online() {  # seed: "study access arm" of every run of the comparison, with the two reused ones
+online() {  # "study access arm" of every run of the comparison, with the two reused ones
   local study
-  for study in multiwoz24 sgd series_online; do cells $study arms | sed "s/^/$study /"; done
-  printf 'series state %s\n' coconut residual
+  for study in $ALL; do cells $study arms | sed "s/^/$study /"; done
+  [ $EPOCHS != 3 ] || printf 'series state %s\n' coconut residual
 }
 
 SEEDS=${SEEDS:-17}
-STUDIES=${STUDIES:-multiwoz24 sgd series_online}
+EPOCHS=${EPOCHS:-3}
+case $EPOCHS in
+  3) ALL="multiwoz24 sgd series_online" ;;
+  6) ALL="multiwoz24_6ep sgd_6ep series_6ep" ;;
+  *) echo "EPOCHS is 3 or 6"; exit 1 ;;
+esac
+STUDIES=${STUDIES:-$ALL}
 runs=${RC_WORKSPACE:-workspace}/runs/recall
 case ${1:-} in
   prepare)

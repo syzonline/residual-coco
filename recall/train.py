@@ -153,7 +153,7 @@ def main():
         if better(result, best):
             save(out / "best.pt", {n: p.cpu() for n, p in weights.items()})
         progress["epochs"].append(result)
-        if epoch + 1 < cfg["epochs"]:
+        if epoch + 1 < cfg["epochs"] or cfg.get("keep_state"):
             save(states[-1], {"model": weights, "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(), "progress": progress})
 
     best = None
@@ -163,7 +163,7 @@ def main():
     done = {"selected": best, "updates": total, "episodes": len(episodes), "peak_memory_gb": peak, **progress}
     load_weights(model, out / "best.pt")  # the file must be readable before the run counts as finished
     (out / "selection.json").write_text(json.dumps(done, indent=2))
-    for path in states:
+    for path in states[:-1] if cfg.get("keep_state") else states:
         path.unlink(missing_ok=True)
 
 

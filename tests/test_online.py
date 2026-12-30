@@ -417,6 +417,17 @@ def test_all_five_arms_of_the_series_share_their_settings():
     assert all((c["epochs"], c["batch_size"], c["lr"], c["warmup_frac"], c["grad_clip"], c["seeds"]) == (3, 64, 1e-4, 0.05, 1.0, [17, 29, 43]) for c in both)
 
 
+def test_the_longer_training_changes_nothing_but_its_length():
+    from config import ROOT, load_config
+
+    updates = {"multiwoz24": 888, "sgd": 2578, "series_online": 1563}  # of one epoch
+    for name, one in updates.items():
+        short, long = (load_config(ROOT / "configs" / f"recall_{n}.yaml") for n in (name, f"{name.removesuffix('_online')}_6ep"))
+        assert {k for k in short.keys() | long.keys() if short.get(k) != long.get(k)} - {"arms", "core"} == {"name", "epochs", "warmup_frac", "keep_state"}
+        assert long["epochs"] == 2 * short["epochs"] and long["arms"] == long["core"] == {"state": list(CORE)}
+        assert long["epochs"] * one * long["warmup_frac"] == short["epochs"] * one * short["warmup_frac"]
+
+
 def test_replaced_queries_do_not_move_the_write():
     groups = made()
     other = [[replace(e, queries=e.queries[:1]) for e in g] for g in groups]

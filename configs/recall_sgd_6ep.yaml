@@ -1,0 +1,5 @@
+# SGD with twice the training, six epochs. Nothing else changes, see recall_multiwoz24_6ep.
+inherit: recall_sgd.yaml
+epochs: 6
+warmup_frac: 0.025
+keep_state: true

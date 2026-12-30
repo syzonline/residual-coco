@@ -1,0 +1,6 @@
+# MultiWOZ 2.4 with twice the training, six epochs. Nothing else changes: the learning rate is constant after the warm-up, and the warm-up keeps its
+# number of updates (half the share of twice the total). So the first three epochs of a run repeat the run of recall_multiwoz24.
+inherit: recall_multiwoz24.yaml
+epochs: 6
+warmup_frac: 0.025
+keep_state: true             # leaves the optimizer state of the last epoch in RC_SCRATCH, so that a longer training could continue from it

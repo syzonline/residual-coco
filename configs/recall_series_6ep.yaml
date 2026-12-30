@@ -1,0 +1,10 @@
+# The Series with twice the training, six epochs, for all five arms. Same documents, warm-up of the seed and recipe as recall_series and
+# recall_series_online. The share of the learning-rate warm-up is halved like in recall_multiwoz24_6ep.
+inherit: recall_series_online.yaml
+epochs: 6
+warmup_frac: 0.025
+keep_state: true
+arms:
+  state: [coconut, residual, online_rmt, gated_blend, fixed_blend]
+core:
+  state: [coconut, residual, online_rmt, gated_blend, fixed_blend]

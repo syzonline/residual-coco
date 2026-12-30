@@ -515,6 +515,22 @@ def test_the_state_for_resuming_can_live_on_another_disk(small, monkeypatch, tmp
     assert not there.exists() and not (out / "resume.pt").exists() and not list(tmp_path.rglob("*.tmp"))
 
 
+def test_a_longer_run_repeats_the_shorter_one_and_keeps_its_last_state(small, monkeypatch, tmp_path):
+    """The learning rate is constant after a warm-up of the same number of updates, so a run of six epochs contains the one of three."""
+    run, config = small
+    short, long = (config(name, "edits", "[6]", "[]", "[4]") for name in ("short", "long"))
+    long.write_text(long.read_text().replace("epochs: 2", "epochs: 4").replace("warmup_frac: 0.05", "warmup_frac: 0.025") + "keep_state: true\n")
+    monkeypatch.setenv("RC_SCRATCH", str(tmp_path / "scratch"))
+    for path in (short, long):
+        run(train, path, "state", "residual")
+    done = [json.loads((runs.folder(runs.load(path), "state", "residual", 17) / "selection.json").read_text()) for path in (short, long)]
+    assert done[1]["epochs"][:2] == done[0]["epochs"] and len(done[1]["epochs"]) == 4 and done[1]["updates"] == 2 * done[0]["updates"]
+    kept = [p for p in tmp_path.rglob("resume.*")]
+    assert kept == [tmp_path / "scratch" / "recall" / "long" / "state" / "residual" / "seed17" / "resume.pt"]
+    state = torch.load(kept[0], weights_only=True)
+    assert json.loads(json.dumps(state["progress"]["epochs"])) == done[1]["epochs"] and state["scheduler"]["last_epoch"] == done[1]["updates"]
+
+
 @pytest.mark.parametrize("access, arm", [("slot_kv", "gist"), ("vectors", "rmt"), ("full", "coconut"), ("full", "question_only"), ("state", "identity"),
                                          ("state", "online_rmt"), ("state", "gated_blend")])
 def test_every_kind_of_memory_trains_and_scores(small, access, arm):
